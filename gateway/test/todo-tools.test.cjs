@@ -119,3 +119,16 @@ test('entrada nova do ledger guarda carimbo at', () => {
   const [, raw] = [...f.properties].find(([k]) => k.startsWith('gw-ledger:'));
   assert.equal(JSON.parse(raw).at, Date.parse('2026-12-04T15:00:00Z'));
 });
+test('seção ausente e título duplicado viram códigos de cliente, sem PUT e sem retentativa', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n- [ ] A\n' });
+  const r = f.post('todo_add', { section: 'Trabalho', items: ['B'] });
+  code(r, 'SECTION_NOT_FOUND'); assert.equal(r.error.retryable, false);
+  const g = fixture({ 'Tarefas.md': '## Trabalho\n- [ ] A\n\n## Casa\n- [ ] C\n\n## Casa\n' });
+  const m = g.post('todo_move', { item: 'A', section: 'Casa' });
+  code(m, 'HEADING_NOT_UNIQUE'); assert.equal(m.error.retryable, false);
+  assert.equal(puts(f).length + puts(g).length, 0);
+  // Replay com o mesmo id repete o erro e nada é gravado; ledger segue pendente (sem resultado).
+  code(f.post('todo_add', { section: 'Trabalho', items: ['B'] }), 'SECTION_NOT_FOUND');
+  const [, raw] = [...f.properties].find(([k]) => k.startsWith('gw-ledger:'));
+  assert.equal(JSON.parse(raw).status, 'pending'); assert.equal(puts(f).length, 0);
+});

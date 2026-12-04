@@ -275,10 +275,15 @@ var GatewayCore = (function () {
         if (content === null) fail('NOT_FOUND', path + ' não encontrado.');
         if (todo.conflicted(content)) fail('FILE_CONFLICTED', path + ' tem marcadores de conflito; resolva manualmente.');
         let r;
-        if (req.tool === 'todo_add') r = todo.add(content, a.section, a.items);
-        else if (req.tool === 'todo_done') r = todo.done(content, a.items, clock.today());
-        else if (req.tool === 'todo_move') r = todo.move(content, a.item, a.section);
-        else r = todo.shop(content, a.items);
+        try {
+          if (req.tool === 'todo_add') r = todo.add(content, a.section, a.items);
+          else if (req.tool === 'todo_done') r = todo.done(content, a.items, clock.today());
+          else if (req.tool === 'todo_move') r = todo.move(content, a.item, a.section);
+          else r = todo.shop(content, a.items);
+        } catch (e) {
+          if (e instanceof todo.TodoError) fail(e.code, e.message);
+          throw e;
+        }
         const result = req.tool === 'todo_add' || req.tool === 'shopping_add' ?
           { added: r.added, alreadyOpen: r.alreadyOpen } :
           req.tool === 'todo_done' ? { done: r.done, notFound: r.notFound, ambiguous: r.ambiguous } :
