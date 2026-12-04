@@ -74,24 +74,27 @@ static void testLimits() {
   Snapshot s;
   CHECK(parse("{\"date\":\"d\",\"sections\":[{\"name\":\"Casa\",\"open\":[" + items + "],\"doneToday\":[\"Fim\"]}]}", s));
   CHECK(s.entries.size() == 64);
+  if (s.entries.size() != 64) return;
   CHECK(s.entries.back().text == "Item 63" && !s.entries.back().done);
 
   // 479 bytes + "á" (2 bytes) cruza o limite de 480: corta antes do caractere.
   std::string longText(479, 'a');
   Snapshot t;
   CHECK(parse("{\"sections\":[{\"name\":\"Casa\",\"open\":[\"" + longText + "á\"]}]}", t));
-  CHECK(t.entries.size() == 1 && t.entries[0].text == longText);
+  CHECK(t.entries.size() == 1);
+  if (t.entries.size() != 1) return;
+  CHECK(t.entries[0].text == longText);
   // 478 + "á" cabe exatamente em 480.
   std::string fits(478, 'b');
   CHECK(parse("{\"sections\":[{\"name\":\"Casa\",\"open\":[\"" + fits + "á\"]}]}", t));
-  CHECK(t.entries[0].text.size() == 480);
+  CHECK(!t.entries.empty() && t.entries[0].text.size() == 480);
   // Emoji (4 bytes) cruzando o limite.
   std::string emojiText(478, 'c');
   CHECK(parse("{\"sections\":[{\"name\":\"Casa\",\"open\":[\"" + emojiText + "\xF0\x9F\x98\x80\"]}]}", t));
-  CHECK(t.entries[0].text == emojiText);
+  CHECK(!t.entries.empty() && t.entries[0].text == emojiText);
   std::string plain(600, 'd');
   CHECK(parse("{\"sections\":[{\"name\":\"Casa\",\"open\":[\"" + plain + "\"]}]}", t));
-  CHECK(t.entries[0].text.size() == 480);
+  CHECK(!t.entries.empty() && t.entries[0].text.size() == 480);
 }
 
 static Cache sampleCache() {
@@ -143,6 +146,21 @@ static void testCacheRoundTrip() {
   checkSame(untouched, sampleCache());
 }
 
+static void testCacheSanitizing() {
+  Cache c;
+  const std::string huge = "{\"status\":1,\"openCount\":1e300,\"doneTodayCount\":-5,"
+                           "\"lastAddedSection\":\"Nada\",\"entries\":[]}";
+  CHECK(parseCache(huge.data(), huge.size(), c));
+  CHECK(c.list.openCount == 64 && c.list.doneTodayCount == 0);
+  CHECK(c.lastAddedSection.empty());
+  const std::string ok = "{\"status\":1,\"lastAddedSection\":\"Trabalho\",\"entries\":[]}";
+  CHECK(parseCache(ok.data(), ok.size(), c) && c.lastAddedSection == "Trabalho");
+  std::string many = "{\"status\":1,\"entries\":[";
+  for (int i = 0; i < 70; ++i) many += std::string(i ? "," : "") + "{\"t\":\"x\",\"s\":0,\"d\":false}";
+  many += "]}";
+  CHECK(parseCache(many.data(), many.size(), c) && c.list.entries.size() == 64);
+}
+
 static void testFiles() {
   LittleFS.reset();
   Cache loaded = sampleCache();
@@ -177,6 +195,15 @@ static void testFiles() {
   CHECK(loadCache(LittleFS, still));
   checkSame(c, still);
 
+  // Escrita que persiste menos bytes que o esperado (FS cheio): o cache bom nao e substituido.
+  LittleFS.faults->truncateFlush = "/todo_cache.tmp";
+  LittleFS.faults->truncateFlushBytes = 5;
+  CHECK(!saveCache(LittleFS, next));
+  LittleFS.faults->truncateFlush.clear();
+  CHECK(!LittleFS.exists("/todo_cache.tmp"));
+  CHECK(loadCache(LittleFS, still));
+  checkSame(c, still);
+
   // Arquivo corrompido.
   LittleFS.put("/todo_cache.json", "{lixo");
   Cache bad = sampleCache();
@@ -190,6 +217,7 @@ int main() {
   testParseEdgeCases();
   testLimits();
   testCacheRoundTrip();
+  testCacheSanitizing();
   testFiles();
   if (failures) { std::printf("%d falha(s)\n", failures); return 1; }
   std::printf("todo_store_tests: OK\n");

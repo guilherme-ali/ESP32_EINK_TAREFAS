@@ -30,6 +30,16 @@ int intField(const cJSON *obj, const char *key, int fallback) {
   return cJSON_IsNumber(v) ? static_cast<int>(v->valuedouble) : fallback;
 }
 
+// Contagem segura: finita e limitada, sem UB no cast para int.
+int countField(const cJSON *obj, const char *key, int fallback) {
+  const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+  if (!cJSON_IsNumber(v)) return fallback;
+  double d = v->valuedouble;
+  if (!(d >= 0)) return 0;  // negativo ou NaN
+  if (d > static_cast<double>(kMaxEntries)) return static_cast<int>(kMaxEntries);
+  return static_cast<int>(d);
+}
+
 int64_t int64Field(const cJSON *obj, const char *key) {
   const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
   return cJSON_IsNumber(v) ? static_cast<int64_t>(v->valuedouble) : 0;
@@ -91,26 +101,28 @@ bool parseTodoList(const char *resultJson, size_t len, Snapshot &out) {
 std::string serializeCache(const Cache &c) {
   JsonPtr root(cJSON_CreateObject(), cJSON_Delete);
   if (!root) return std::string();
-  cJSON_AddNumberToObject(root.get(), "v", 1);
-  cJSON_AddNumberToObject(root.get(), "fetchedAt", static_cast<double>(c.fetchedAt));
-  cJSON_AddNumberToObject(root.get(), "attemptAt", static_cast<double>(c.attemptAt));
-  cJSON_AddNumberToObject(root.get(), "status", static_cast<double>(static_cast<uint8_t>(c.status)));
-  cJSON_AddStringToObject(root.get(), "lastAddedText", c.lastAddedText.c_str());
-  cJSON_AddStringToObject(root.get(), "lastAddedSection", c.lastAddedSection.c_str());
-  cJSON_AddStringToObject(root.get(), "date", c.list.date.c_str());
-  cJSON_AddNumberToObject(root.get(), "openCount", c.list.openCount);
-  cJSON_AddNumberToObject(root.get(), "doneTodayCount", c.list.doneTodayCount);
-  cJSON *entries = cJSON_AddArrayToObject(root.get(), "entries");
+  cJSON *r = root.get();
+  if (!cJSON_AddNumberToObject(r, "v", 1) ||
+      !cJSON_AddNumberToObject(r, "fetchedAt", static_cast<double>(c.fetchedAt)) ||
+      !cJSON_AddNumberToObject(r, "attemptAt", static_cast<double>(c.attemptAt)) ||
+      !cJSON_AddNumberToObject(r, "status", static_cast<double>(static_cast<uint8_t>(c.status))) ||
+      !cJSON_AddStringToObject(r, "lastAddedText", c.lastAddedText.c_str()) ||
+      !cJSON_AddStringToObject(r, "lastAddedSection", c.lastAddedSection.c_str()) ||
+      !cJSON_AddStringToObject(r, "date", c.list.date.c_str()) ||
+      !cJSON_AddNumberToObject(r, "openCount", c.list.openCount) ||
+      !cJSON_AddNumberToObject(r, "doneTodayCount", c.list.doneTodayCount))
+    return std::string();
+  cJSON *entries = cJSON_AddArrayToObject(r, "entries");
   if (!entries) return std::string();
   for (const Entry &e : c.list.entries) {
     cJSON *o = cJSON_CreateObject();
     if (!o) return std::string();
-    cJSON_AddStringToObject(o, "t", e.text.c_str());
-    cJSON_AddNumberToObject(o, "s", e.section);
-    cJSON_AddBoolToObject(o, "d", e.done);
-    cJSON_AddItemToArray(entries, o);
+    cJSON_AddItemToArray(entries, o);  // a arvore passa a ser dona de o
+    if (!cJSON_AddStringToObject(o, "t", e.text.c_str()) || !cJSON_AddNumberToObject(o, "s", e.section) ||
+        !cJSON_AddBoolToObject(o, "d", e.done))
+      return std::string();
   }
-  char *printed = cJSON_PrintUnformatted(root.get());
+  char *printed = cJSON_PrintUnformatted(r);
   if (!printed) return std::string();
   std::string result(printed);
   cJSON_free(printed);
@@ -122,7 +134,7 @@ bool parseCache(const char *json, size_t len, Cache &out) {
   if (!root || !cJSON_IsObject(root.get())) return false;
   const cJSON *entries = cJSON_GetObjectItemCaseSensitive(root.get(), "entries");
   if (!cJSON_IsArray(entries)) return false;
-  int status = intField(root.get(), "status", -1);
+  int status = countField(root.get(), "status", -1);
   if (status < 0 || status > static_cast<int>(FetchStatus::Conflict)) return false;
 
   Cache tmp;
@@ -131,10 +143,12 @@ bool parseCache(const char *json, size_t len, Cache &out) {
   tmp.attemptAt = int64Field(root.get(), "attemptAt");
   tmp.lastAddedText = boundedText(stringField(root.get(), "lastAddedText").c_str());
   tmp.lastAddedSection = stringField(root.get(), "lastAddedSection");
+  if (!tmp.lastAddedSection.empty() && sectionIndex(tmp.lastAddedSection.c_str()) < 0) tmp.lastAddedSection.clear();
   tmp.list.date = stringField(root.get(), "date");
-  tmp.list.openCount = intField(root.get(), "openCount", 0);
-  tmp.list.doneTodayCount = intField(root.get(), "doneTodayCount", 0);
+  tmp.list.openCount = countField(root.get(), "openCount", 0);
+  tmp.list.doneTodayCount = countField(root.get(), "doneTodayCount", 0);
   for (const cJSON *item = entries->child; item; item = item->next) {
+    // Mesmo teto do parseTodoList: o excedente e descartado, nao rejeitado.
     if (tmp.list.entries.size() >= kMaxEntries) break;
     const cJSON *text = cJSON_GetObjectItemCaseSensitive(item, "t");
     const cJSON *sec = cJSON_GetObjectItemCaseSensitive(item, "s");
@@ -170,12 +184,28 @@ bool loadCache(fs::FS &fs, Cache &out) {
 bool saveCache(fs::FS &fs, const Cache &cache) {
   std::string data = serializeCache(cache);
   if (data.empty()) return false;
-  File f = fs.open(kCacheTmpPath, FILE_WRITE);
-  if (!f) return false;
-  size_t written = f.write(reinterpret_cast<const uint8_t *>(data.data()), data.size());
-  f.flush();
-  f.close();
-  if (written != data.size() || !fs.rename(kCacheTmpPath, kCachePath)) {
+  {
+    File f = fs.open(kCacheTmpPath, FILE_WRITE);
+    if (!f) return false;
+    size_t written = f.write(reinterpret_cast<const uint8_t *>(data.data()), data.size());
+    f.flush();
+    f.close();
+    if (written != data.size()) {
+      fs.remove(kCacheTmpPath);
+      return false;
+    }
+  }
+  // flush/close sao void: confere o que realmente ficou no tmp antes de substituir o cache bom.
+  bool verified = false;
+  {
+    File f = fs.open(kCacheTmpPath, FILE_READ);
+    if (f && f.size() == data.size()) {
+      std::string back(data.size(), '\0');
+      verified = f.readBytes(&back[0], back.size()) == back.size() && back == data;
+    }
+    f.close();
+  }
+  if (!verified || !fs.rename(kCacheTmpPath, kCachePath)) {
     fs.remove(kCacheTmpPath);
     return false;
   }
