@@ -254,34 +254,66 @@ var GatewayCore = (function () {
     function identity(req) {
       return hash(canonical({ version: 1, id: req.id, tool: req.tool, args: req.args }));
     }
+    const TASK_TOOLS = ['todo_add', 'todo_done', 'todo_move', 'shopping_add'];
     function target(req) {
+      const repo = { owner: c.GITHUB_OWNER, repo: c.GITHUB_REPO, branch: c.GITHUB_BRANCH || 'main' };
+      if (TASK_TOOLS.includes(req.tool)) return hash(canonical(Object.assign(repo, { scope: 'todo' })));
       return hash(canonical(req.tool.startsWith('vault_') ?
-        { owner: c.GITHUB_OWNER, repo: c.GITHUB_REPO, branch: c.GITHUB_BRANCH || 'main', prefix: c.VAULT_PREFIX || '' } :
-        { calendar: c.CALENDAR_ID || 'primary' }));
+        Object.assign(repo, { prefix: c.VAULT_PREFIX || '' }) : { calendar: c.CALENDAR_ID || 'primary' }));
+    }
+    // Operação sobre um arquivo: apply(content | null) devolve { content, result }.
+    function operation(req) {
+      const a = req.args;
+      if (!TASK_TOOLS.includes(req.tool)) {
+        return { path: a.path, scope: undefined, skipUnchanged: false,
+          apply: content => ({ content: patch(req.tool, content, a), result: {} }),
+          reconciled: commit => ({ path: a.path, commit, reconciled: true }),
+          done: (result, commit) => ({ path: a.path, commit, reconciled: false }) };
+      }
+      const path = req.tool === 'shopping_add' ? todo.PATHS.shopping : todo.PATHS.tasks;
+      function apply(content) {
+        if (content === null) fail('NOT_FOUND', path + ' não encontrado.');
+        if (todo.conflicted(content)) fail('FILE_CONFLICTED', path + ' tem marcadores de conflito; resolva manualmente.');
+        let r;
+        if (req.tool === 'todo_add') r = todo.add(content, a.section, a.items);
+        else if (req.tool === 'todo_done') r = todo.done(content, a.items, clock.today());
+        else if (req.tool === 'todo_move') r = todo.move(content, a.item, a.section);
+        else r = todo.shop(content, a.items);
+        const result = req.tool === 'todo_add' || req.tool === 'shopping_add' ?
+          { added: r.added, alreadyOpen: r.alreadyOpen } :
+          req.tool === 'todo_done' ? { done: r.done, notFound: r.notFound, ambiguous: r.ambiguous } :
+            { moved: r.moved, notFound: r.notFound, ambiguous: r.ambiguous, alreadyThere: r.alreadyThere };
+        return { content: r.content, result };
+      }
+      return { path, scope: '', skipUnchanged: true, apply,
+        reconciled: commit => ({ commit, reconciled: true }),
+        done: (result, commit) => Object.assign({}, result, { commit, reconciled: false }) };
     }
     function githubMutation(req, state, save) {
-      const a = req.args;
+      const op = operation(req);
       const trailer = '\n\nGateway-Id: ' + req.id + '\nGateway-Hash: ' + state.hash;
       if (state.base) {
         const recovered = github.reconcile(state.base, req.id, state.hash, LIMITS.historyPages);
-        if (recovered) return { path: a.path, commit: recovered, reconciled: true };
+        if (recovered) return op.reconciled(recovered);
       } else {
         state.base = github.head();
         save(state); // A fronteira deve estar durável ANTES da chamada que pode gravar.
       }
       for (let attempt = 0; attempt < 3; attempt++) {
-        const current = github.read(a.path);
+        const current = github.read(op.path, undefined, op.scope);
         // Uma requisição anterior pode ter terminado remotamente após seu timeout.
         // Reconcilia DEPOIS da leitura e também após cada conflito, antes de reaplicar.
         const late = github.reconcile(state.base, req.id, state.hash, LIMITS.historyPages);
-        if (late) return { path: a.path, commit: late, reconciled: true };
-        const next = patch(req.tool, current === null ? null : current.content, a);
+        if (late) return op.reconciled(late);
+        const applied = op.apply(current === null ? null : current.content);
+        const next = applied.content;
+        if (op.skipUnchanged && current && next === current.content) return op.done(applied.result, null);
         if (bytes(next) > LIMITS.file) fail('FILE_TOO_LARGE', 'Nota acima de 128 KiB.');
         if (current && !current.sha) fail('REMOTE_INVALID', 'GitHub não forneceu SHA.');
         try {
-          const commit = github.write(a.path, next, current ? current.sha : null,
-            'Gateway: ' + req.tool + trailer);
-          return { path: a.path, commit, reconciled: false };
+          const commit = github.write(op.path, next, current ? current.sha : null,
+            'Gateway: ' + req.tool + trailer, op.scope);
+          return op.done(applied.result, commit);
         } catch (error) {
           if (!(error instanceof GatewayError) || error.code !== 'SHA_CONFLICT') throw error;
           // 409/422: relê e reaplica a operação, nunca envia novamente conteúdo antigo.
@@ -330,12 +362,12 @@ var GatewayCore = (function () {
         if (state && state.status === 'done') return state.result;
         if (!state) {
           if (ledger.count() >= LIMITS.ledger) fail('LEDGER_FULL', 'Ledger cheio; requer manutenção explícita.');
-          state = { hash: digest, target: destination, status: 'pending' };
+          state = { hash: digest, target: destination, status: 'pending', at: clock.now() };
           ledger.set(key, state);
         }
         const save = s => ledger.set(key, s);
         const result = req.tool === 'calendar_create' ? calendarMutation(req, state) : githubMutation(req, state, save);
-        save({ hash: digest, target: destination, status: 'done', result });
+        save({ hash: digest, target: destination, status: 'done', result, at: state.at });
         return result;
       });
     }
@@ -375,11 +407,8 @@ var GatewayCore = (function () {
         if (!webSearch) fail('TOOL_DISABLED', 'Pesquisa web não configurada.');
         return webSearch.search(req.args.query);
       }
-      if (['vault_create', 'vault_append', 'vault_replace', 'calendar_create'].includes(req.tool)) return mutate(req);
+      if (['vault_create', 'vault_append', 'vault_replace', 'calendar_create', ...TASK_TOOLS].includes(req.tool)) return mutate(req);
       if (req.tool === 'todo_list') return todoList();
-      if (['todo_add', 'todo_done', 'todo_move', 'shopping_add'].includes(req.tool)) {
-        fail('TOOL_DISABLED', 'Ferramenta de tarefas ainda não disponível.');
-      }
       if (req.tool === 'vault_search') return search(req.args);
       if (req.tool === 'vault_read') {
         const note = github.read(req.args.path);

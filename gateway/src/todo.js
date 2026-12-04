@@ -24,7 +24,8 @@ var GatewayTodo = (function () {
   }
 
   function cleanItem(raw) {
-    if (typeof raw !== 'string' || /[\r\n]/.test(raw)) return null;
+    // Controles U+0000–U+001F (inclui \r, \n, \t, NUL) e separadores de linha Unicode.
+    if (typeof raw !== 'string' || /[\u0000-\u001f\u2028\u2029]/.test(raw)) return null;
     const s = raw.trim().replace(/^- \[ \](?: |$)/, '').trim();
     return s && Array.from(s).length <= 120 ? s : null;
   }

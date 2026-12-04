@@ -26,6 +26,9 @@ test('conflicted só reconhece marcadores no início da linha', () => {
   for (const s of ['## Casa\n<<<<<<< HEAD\n', '=======\n', 'a\n>>>>>>> outro\n']) assert.equal(todo.conflicted(s), true);
   assert.equal(todo.conflicted('- [ ] a <<<<<<< b\n'), false);
 });
+test('cleanItem rejeita caracteres de controle e separadores de linha Unicode', () => {
+  for (const raw of ['a\tb', 'a\rb', 'a\0b', 'a\x1fb', 'a\u2028b', 'a\u2029b']) assert.equal(todo.cleanItem(raw), null);
+});
 test('cleanItem aplica os limites', () => {
   assert.equal(todo.cleanItem('  - [ ] a  '), 'a');
   assert.equal(todo.cleanItem('a\nb'), null); assert.equal(todo.cleanItem('   '), null);

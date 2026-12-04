@@ -8,6 +8,7 @@ function code(response, expected) {
   assert.equal(response.ok, false, JSON.stringify(response));
   assert.equal(response.error.code, expected, JSON.stringify(response));
 }
+function puts(f) { return f.calls.filter(c => c.options.method === 'put'); }
 function ok(response) { assert.equal(response.ok, true, JSON.stringify(response)); return response.result; }
 
 test('todo_list lê Tarefas.md na raiz mesmo com VAULT_PREFIX', () => {
@@ -46,4 +47,75 @@ test('vault_* recusa Tarefas.md e Compras.md em qualquer caixa; vault_read conti
   code(f.post('vault_replace', { path: 'COMPRAS.md', oldText: 'a', newText: 'b' }), 'USE_TODO_TOOLS');
   assert.equal(f.calls.length, 0);
   assert.equal(ok(f.post('vault_read', { path: 'Tarefas.md' })).content, BASE);
+});
+
+test('todo_add grava um commit e devolve added/alreadyOpen', () => {
+  const f = fixture({ 'Tarefas.md': BASE });
+  const r = ok(f.post('todo_add', { section: 'Casa', items: ['Comprar pão', 'trocar lampada'] }));
+  assert.deepEqual([r.added, r.alreadyOpen, r.reconciled], [['Comprar pão'], ['trocar lampada'], false]);
+  assert.equal(puts(f).length, 1); assert.match(f.commits[0].commit.message, /^Gateway: todo_add/);
+  assert.ok(f.files.get('Tarefas.md').content.includes('- [ ] Trocar lâmpada\n- [ ] Comprar pão\n'));
+});
+test('todo_add sem nada novo não grava', () => {
+  const f = fixture({ 'Tarefas.md': BASE });
+  assert.equal(ok(f.post('todo_add', { section: 'Casa', items: ['Trocar lâmpada'] })).commit, null);
+  assert.equal(puts(f).length, 0);
+});
+test('mesmo id: replay devolve o resultado gravado e falha do ledger reconcilia sem novo PUT', () => {
+  const f = fixture({ 'Tarefas.md': BASE }); const a = { section: 'Casa', items: ['Comprar pão'] };
+  const first = ok(f.post('todo_add', a)); assert.deepEqual(ok(f.post('todo_add', a)), first);
+  const g = fixture({ 'Tarefas.md': BASE }); g.faults.ledgerDone = true;
+  code(g.post('todo_add', a), 'INTERNAL_ERROR');
+  assert.equal(ok(g.post('todo_add', a)).reconciled, true);
+  assert.equal(puts(g).length, 1); assert.equal(g.files.get('Tarefas.md').content.match(/Comprar pão/g).length, 1);
+});
+test('SHA_CONFLICT relê e reaplica sem apagar a tarefa do PC', () => {
+  const f = fixture({ 'Tarefas.md': BASE });
+  f.faults.beforePut = () => {
+    f.faults.beforePut = null;
+    f.setFile('Tarefas.md', BASE.replace('## Trabalho\n', '## Trabalho\n- [ ] Tarefa do PC\n')); f.commit();
+  };
+  ok(f.post('todo_add', { section: 'Casa', items: ['Comprar pão'] }));
+  const c = f.files.get('Tarefas.md').content;
+  assert.ok(c.includes('- [ ] Tarefa do PC') && c.includes('- [ ] Comprar pão')); assert.equal(puts(f).length, 2);
+});
+test('todo_done marca, informa notFound/ambiguous e grava um commit só', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n- [ ] Revisar relatório\n- [ ] Varrer\n' });
+  const r = ok(f.post('todo_done', { items: ['revisar relatorio', 'Varrer', 'Nada'] }));
+  assert.deepEqual([r.done, r.notFound, r.ambiguous], [['Revisar relatório', 'Varrer'], ['Nada'], []]);
+  assert.equal(puts(f).length, 1);
+  assert.ok(f.files.get('Tarefas.md').content.includes('- [x] Varrer ✅ 2026-12-04'));
+});
+test('todo_move muda de seção em um commit; alreadyThere não grava', () => {
+  const f = fixture({ 'Tarefas.md': BASE });
+  assert.deepEqual(ok(f.post('todo_move', { item: 'Trocar lâmpada', section: 'Trabalho' })).moved,
+    { item: 'Trocar lâmpada', from: 'Casa', to: 'Trabalho' });
+  const r = ok(f.post('todo_move', { item: 'Trocar lâmpada', section: 'Trabalho' }, 'pedido-2'));
+  assert.deepEqual([r.alreadyThere, r.commit], [['Trocar lâmpada'], null]); assert.equal(puts(f).length, 1);
+});
+test('shopping_add escreve em Compras.md', () => {
+  const f = fixture({ 'Compras.md': '# Compras\n' });
+  assert.deepEqual(ok(f.post('shopping_add', { items: ['Leite'] })).added, ['Leite']);
+  assert.equal(f.files.get('Compras.md').content, '# Compras\n- [ ] Leite\n');
+});
+test('mutações recusam arquivo em conflito sem escrever', () => {
+  const x = '## Casa\n- [ ] A\n=======\n';
+  const f = fixture({ 'Tarefas.md': x, 'Compras.md': x });
+  code(f.post('todo_add', { section: 'Casa', items: ['B'] }), 'FILE_CONFLICTED');
+  code(f.post('todo_done', { items: ['A'] }, 'p2'), 'FILE_CONFLICTED');
+  code(f.post('todo_move', { item: 'A', section: 'Trabalho' }, 'p3'), 'FILE_CONFLICTED');
+  code(f.post('shopping_add', { items: ['B'] }, 'p4'), 'FILE_CONFLICTED');
+  assert.equal(puts(f).length, 0);
+});
+test('mutações em arquivo ausente: NOT_FOUND sem escrever', () => {
+  const f = fixture({});
+  code(f.post('todo_add', { section: 'Casa', items: ['B'] }), 'NOT_FOUND');
+  code(f.post('shopping_add', { items: ['B'] }, 'p2'), 'NOT_FOUND');
+  assert.equal(puts(f).length, 0);
+});
+test('entrada nova do ledger guarda carimbo at', () => {
+  const f = fixture({ 'Tarefas.md': BASE }); f.setNow('2026-12-04T15:00:00Z');
+  ok(f.post('todo_add', { section: 'Casa', items: ['Comprar pão'] }));
+  const [, raw] = [...f.properties].find(([k]) => k.startsWith('gw-ledger:'));
+  assert.equal(JSON.parse(raw).at, Date.parse('2026-12-04T15:00:00Z'));
 });
