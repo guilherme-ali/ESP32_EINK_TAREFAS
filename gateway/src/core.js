@@ -476,42 +476,55 @@ var GatewayCore = (function () {
       }
       return fail('SHA_CONFLICT', 'Conflito persistente após três leituras e tentativas.', true);
     }
-    function maintain() {
-      return lock.run(() => {
-        const first = readTodoFile(todo.PATHS.tasks);
-        if (first === null) fail('NOT_FOUND', todo.PATHS.tasks + ' não encontrado.');
-        // Os dois conflitos são verificados antes de qualquer escrita.
-        const shopping = readTodoFile(todo.PATHS.shopping);
-        const today = clock.today();
-        // Arquivo morto primeiro, depois Tarefas.md: uma falha no meio duplica, nunca perde.
-        const moved = retrySha(n => {
+    function pruneLedger() {
+      const now = clock.now();
+      let pruned = 0;
+      for (const entry of ledger.entries()) {
+        const s = entry.state;
+        if (!s || s.status !== 'done') continue;
+        if (typeof s.at !== 'number' || !Number.isFinite(s.at)) ledger.set(entry.key, Object.assign({}, s, { at: now }));
+        else if (now - s.at > LEDGER_TTL) { ledger.remove(entry.key); pruned++; }
+      }
+      return pruned;
+    }
+    function maintainFiles() {
+      const first = readTodoFile(todo.PATHS.tasks);
+      // Os dois conflitos são verificados antes de qualquer escrita em arquivo.
+      const shopping = readTodoFile(todo.PATHS.shopping);
+      const today = clock.today();
+      let moved = { archived: 0, reopenedCleaned: 0 };
+      // Arquivo morto primeiro, depois Tarefas.md: uma falha no meio duplica, nunca perde.
+      if (first !== null) {
+        moved = retrySha(n => {
           const tasks = n === 0 ? first : readTodoFile(todo.PATHS.tasks);
-          if (tasks === null) fail('NOT_FOUND', todo.PATHS.tasks + ' não encontrado.');
+          if (tasks === null) return { archived: 0, reopenedCleaned: 0 };
           const old = github.read(todo.PATHS.archive, undefined, '');
           const r = todo.archive(tasks.content, old === null ? ARCHIVE_SEED : old.content, today);
           if (old === null ? r.archived > 0 : r.archive !== old.content) writeMaintained(todo.PATHS.archive, r.archive, old);
           if (r.tasks !== tasks.content) writeMaintained(todo.PATHS.tasks, r.tasks, tasks);
           return r;
         });
-        let shoppingRemoved = 0;
-        if (shopping !== null) {
-          shoppingRemoved = retrySha(n => {
-            const file = n === 0 ? shopping : readTodoFile(todo.PATHS.shopping);
-            if (file === null) return 0;
-            const r = todo.clearBought(file.content);
-            if (r.content !== file.content) writeMaintained(todo.PATHS.shopping, r.content, file);
-            return r.removed;
-          });
-        }
-        const now = clock.now();
-        let ledgerPruned = 0;
-        for (const entry of ledger.entries()) {
-          const s = entry.state;
-          if (!s || s.status !== 'done') continue;
-          if (typeof s.at !== 'number' || !Number.isFinite(s.at)) ledger.set(entry.key, Object.assign({}, s, { at: now }));
-          else if (now - s.at > LEDGER_TTL) { ledger.remove(entry.key); ledgerPruned++; }
-        }
-        return { archived: moved.archived, reopenedCleaned: moved.reopenedCleaned, shoppingRemoved, ledgerPruned };
+      }
+      let shoppingRemoved = 0;
+      if (shopping !== null) {
+        shoppingRemoved = retrySha(n => {
+          const file = n === 0 ? shopping : readTodoFile(todo.PATHS.shopping);
+          if (file === null) return 0;
+          const r = todo.clearBought(file.content);
+          if (r.content !== file.content) writeMaintained(todo.PATHS.shopping, r.content, file);
+          return r.removed;
+        });
+      }
+      return { archived: moved.archived, reopenedCleaned: moved.reopenedCleaned, shoppingRemoved };
+    }
+    function maintain() {
+      return lock.run(() => {
+        // A poda do ledger roda sempre; o erro de arquivo original prevalece sobre falha da poda.
+        let files = null, failure = null, ledgerPruned = 0;
+        try { files = maintainFiles(); } catch (error) { failure = error; }
+        try { ledgerPruned = pruneLedger(); } catch (error) { if (!failure) failure = error; }
+        if (failure) throw failure;
+        return Object.assign({}, files, { ledgerPruned });
       });
     }
     return { handle, maintain };

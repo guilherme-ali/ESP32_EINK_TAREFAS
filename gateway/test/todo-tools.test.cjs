@@ -189,3 +189,22 @@ test('poda do ledger: done antigo sai, pending fica, sem carimbo ganha carimbo',
   assert.equal(JSON.parse(f.properties.get('gw-ledger:semdata')).at, now);
   assert.ok(f.properties.has('gw-ledger:novo') && f.properties.has('gw-ledger:pendente') && f.properties.has('gw-ledger:ilegivel'));
 });
+
+test('manutenção sem Tarefas.md ainda limpa Compras.md e poda o ledger', () => {
+  const f = fixture({ 'Compras.md': '# Compras\n- [x] Pão\n- [ ] Leite\n' }); const h = 'a'.repeat(64);
+  const now = Date.parse('2026-12-05T06:00:00Z'); f.setNow('2026-12-05T06:00:00Z');
+  f.properties.set('gw-ledger:velho', JSON.stringify({ hash: h, target: h, status: 'done', result: {}, at: now - 15 * 86400000 }));
+  assert.deepEqual(f.app().maintain(), { archived: 0, reopenedCleaned: 0, shoppingRemoved: 1, ledgerPruned: 1 });
+  assert.equal(f.files.get('Compras.md').content, '# Compras\n- [ ] Leite\n');
+  assert.equal(f.properties.has('gw-ledger:velho'), false);
+});
+test('manutenção com conflito não escreve arquivos mas ainda poda o ledger', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n<<<<<<< HEAD\n- [x] Varrer\n' }); const h = 'a'.repeat(64);
+  const now = Date.parse('2026-12-05T06:00:00Z'); f.setNow('2026-12-05T06:00:00Z');
+  f.properties.set('gw-ledger:velho', JSON.stringify({ hash: h, target: h, status: 'done', result: {}, at: now - 15 * 86400000 }));
+  f.properties.set('gw-ledger:pendente', JSON.stringify({ hash: h, target: h, status: 'pending', at: now - 30 * 86400000 }));
+  assert.throws(() => f.app().maintain(), { code: 'FILE_CONFLICTED' });
+  assert.equal(puts(f).length, 0);
+  assert.equal(f.properties.has('gw-ledger:velho'), false);
+  assert.ok(f.properties.has('gw-ledger:pendente'));
+});
