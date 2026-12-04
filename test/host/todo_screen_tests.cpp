@@ -140,6 +140,13 @@ void keepsListWhenOffline() {
   CHECK(buildTodoView(inputs(&first)).emptyText == "Sem lista ainda: BOOT atualiza");
 }
 
+void unsyncedFetchKeepsRows() {
+  Todo::Cache c = makeCache(2);
+  c.fetchedAt = 0;
+  TodoView v = buildTodoView(inputs(&c));
+  CHECK(v.rows.size() == 2 && v.emptyText.empty());
+}
+
 void headerFits() {
   static const char *const days[7] = {"dom", "seg", "ter", "qua", "qui", "sex", "sáb"};
   static const char *const months[12] = {"jan", "fev", "mar", "abr", "mai", "jun",
@@ -236,6 +243,7 @@ int main() {
   status();
   date();
   keepsListWhenOffline();
+  unsyncedFetchKeepsRows();
   headerFits();
   footer();
   empty();
