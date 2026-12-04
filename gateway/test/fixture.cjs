@@ -139,8 +139,9 @@ function fixture(initial = {}, overrides = {}) {
   function envelope(tool, args, id = 'pedido-1') {
     return { version: 1, token: properties.get('GATEWAY_TOKEN'), id, tool, args };
   }
-  function raw(body, mime = 'application/json') { return apps.create(env, core, schema, webSearch, todo).handle(body, mime); }
-  return { env, properties, files, events, commits, calls, faults, cache, setFile, commit, envelope, raw, setNow: iso => { nowIso = iso; },
+  function raw(body, mime = 'application/json') { return app().handle(body, mime); }
+  const app = () => apps.create(env, core, schema, webSearch, todo);
+  return { env, app, properties, files, events, commits, calls, faults, cache, setFile, commit, envelope, raw, setNow: iso => { nowIso = iso; },
     post: (tool, args, id) => raw(JSON.stringify(envelope(tool, args, id))),
     locked: () => held };
 }

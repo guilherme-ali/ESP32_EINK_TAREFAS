@@ -132,3 +132,60 @@ test('seção ausente e título duplicado viram códigos de cliente, sem PUT e s
   const [, raw] = [...f.properties].find(([k]) => k.startsWith('gw-ledger:'));
   assert.equal(JSON.parse(raw).status, 'pending'); assert.equal(puts(f).length, 0);
 });
+
+test('manutenção arquiva, limpa compras e é idempotente', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n- [x] Varrer\n- [x] Regar ✅ 2026-12-05\n- [ ] Pintar ✅ 2026-11-30\n',
+    'Compras.md': '# Compras\n- [x] Pão\n- [ ] Leite\n' });
+  f.setNow('2026-12-05T06:00:00Z'); // 03:00 em America/Sao_Paulo
+  assert.deepEqual(f.app().maintain(), { archived: 1, reopenedCleaned: 1, shoppingRemoved: 1, ledgerPruned: 0 });
+  assert.equal(f.files.get('Tarefas.md').content, '## Casa\n- [x] Regar ✅ 2026-12-05\n- [ ] Pintar\n');
+  assert.ok(f.files.get('90_Arquivo/Tarefas concluídas.md').content.includes('## 2026-12\n- [x] Varrer ✅ 2026-12-04\n'));
+  assert.equal(f.files.get('Compras.md').content, '# Compras\n- [ ] Leite\n');
+  const before = puts(f).length;
+  assert.deepEqual(f.app().maintain(), { archived: 0, reopenedCleaned: 0, shoppingRemoved: 0, ledgerPruned: 0 });
+  assert.equal(puts(f).length, before);
+});
+test('manutenção recusa conflito em qualquer dos dois arquivos sem escrever', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n- [x] Varrer\n', 'Compras.md': '>>>>>>> outro\n' });
+  assert.throws(() => f.app().maintain(), { code: 'FILE_CONFLICTED' }); assert.equal(puts(f).length, 0);
+  const g = fixture({ 'Tarefas.md': '## Casa\n<<<<<<< HEAD\n- [x] Varrer\n', 'Compras.md': '# Compras\n- [x] Pão\n' });
+  assert.throws(() => g.app().maintain(), { code: 'FILE_CONFLICTED' }); assert.equal(puts(g).length, 0);
+});
+test('manutenção grava o arquivo morto antes de Tarefas.md e relê em SHA_CONFLICT', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n- [x] Varrer\n' });
+  f.setNow('2026-12-05T06:00:00Z');
+  f.faults.beforePut = () => {
+    f.faults.beforePut = null;
+    f.setFile('Tarefas.md', '## Casa\n- [x] Varrer\n- [ ] Tarefa do PC\n'); f.commit();
+  };
+  assert.equal(f.app().maintain().archived, 1);
+  const paths = puts(f).map(c => decodeURIComponent(new URL(c.url).pathname));
+  assert.match(paths[0], /90_Arquivo\/Tarefas conclu/); assert.match(paths[paths.length - 1], /Tarefas\.md$/);
+  assert.equal(f.files.get('Tarefas.md').content, '## Casa\n- [ ] Tarefa do PC\n');
+  assert.equal(f.files.get('90_Arquivo/Tarefas concluídas.md').content.match(/Varrer/g).length, 1);
+  assert.ok(f.commits[0].commit.message.startsWith('Gateway: manutenção diária'));
+});
+test('falha ao gravar Tarefas.md depois do arquivo morto não perde tarefa e a repetição não duplica', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n- [x] Varrer\n' });
+  f.setNow('2026-12-05T06:00:00Z');
+  f.faults.beforePut = () => { if (puts(f).length === 1) throw new Error('queda'); };
+  assert.throws(() => f.app().maintain());
+  assert.ok(f.files.get('Tarefas.md').content.includes('Varrer'));
+  f.faults.beforePut = null;
+  assert.equal(f.app().maintain().archived, 1);
+  assert.equal(f.files.get('90_Arquivo/Tarefas concluídas.md').content.match(/Varrer/g).length, 1);
+  assert.equal(f.files.get('Tarefas.md').content, '## Casa\n');
+});
+test('poda do ledger: done antigo sai, pending fica, sem carimbo ganha carimbo', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n' }); const h = 'a'.repeat(64);
+  const day = 86400000, now = Date.parse('2026-12-05T06:00:00Z'); f.setNow('2026-12-05T06:00:00Z');
+  f.properties.set('gw-ledger:velho', JSON.stringify({ hash: h, target: h, status: 'done', result: {}, at: now - 15 * day }));
+  f.properties.set('gw-ledger:novo', JSON.stringify({ hash: h, target: h, status: 'done', result: {}, at: now - day }));
+  f.properties.set('gw-ledger:semdata', JSON.stringify({ hash: h, target: h, status: 'done', result: {} }));
+  f.properties.set('gw-ledger:pendente', JSON.stringify({ hash: h, target: h, status: 'pending', at: now - 30 * day }));
+  f.properties.set('gw-ledger:ilegivel', '{');
+  assert.equal(f.app().maintain().ledgerPruned, 1);
+  assert.equal(f.properties.has('gw-ledger:velho'), false);
+  assert.equal(JSON.parse(f.properties.get('gw-ledger:semdata')).at, now);
+  assert.ok(f.properties.has('gw-ledger:novo') && f.properties.has('gw-ledger:pendente') && f.properties.has('gw-ledger:ilegivel'));
+});

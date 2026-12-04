@@ -206,7 +206,17 @@ var GatewayAppsScript = (function () {
         properties.setProperty(prefix + key, raw);
         if (properties.getProperty(prefix + key) !== raw) fail('LEDGER_UNCERTAIN', 'Persistência do ledger não confirmada.', true);
       },
-      count() { return Object.keys(properties.getProperties()).filter(k => k.startsWith(prefix)).length; }
+      count() { return Object.keys(properties.getProperties()).filter(k => k.startsWith(prefix)).length; },
+      // Leitura tolerante para a manutenção: entrada ilegível vira state null e nunca é apagada.
+      entries() {
+        const all = properties.getProperties();
+        return Object.keys(all).filter(k => k.startsWith(prefix)).map(k => {
+          let state = null;
+          try { state = JSON.parse(all[k]); } catch (_) { state = null; }
+          return { key: k.slice(prefix.length), state: state !== null && typeof state === 'object' && !Array.isArray(state) ? state : null };
+        });
+      },
+      remove(key) { properties.deleteProperty(prefix + key); }
     };
     const lock = {
       run(fn) {

@@ -453,7 +453,68 @@ var GatewayCore = (function () {
           retryable: known ? error.retryable : true } };
       }
     }
-    return { handle };
+    const LEDGER_TTL = 14 * 86400000, ARCHIVE_SEED = '# Tarefas concluídas\n';
+    const MAINTENANCE_MESSAGE = 'Gateway: manutenção diária';
+    function readTodoFile(path) {
+      const file = github.read(path, undefined, '');
+      if (file !== null && todo.conflicted(file.content)) {
+        fail('FILE_CONFLICTED', path + ' tem marcadores de conflito; resolva manualmente.');
+      }
+      return file;
+    }
+    function writeMaintained(path, content, file) {
+      if (bytes(content) > LIMITS.file) fail('FILE_TOO_LARGE', 'Nota acima de 128 KiB.');
+      if (file && !file.sha) fail('REMOTE_INVALID', 'GitHub não forneceu SHA.');
+      github.write(path, content, file ? file.sha : null, MAINTENANCE_MESSAGE, '');
+    }
+    function retrySha(attempt) {
+      for (let n = 0; n < 3; n++) {
+        try { return attempt(n); }
+        catch (error) {
+          if (!(error instanceof GatewayError) || error.code !== 'SHA_CONFLICT') throw error;
+        }
+      }
+      return fail('SHA_CONFLICT', 'Conflito persistente após três leituras e tentativas.', true);
+    }
+    function maintain() {
+      return lock.run(() => {
+        const first = readTodoFile(todo.PATHS.tasks);
+        if (first === null) fail('NOT_FOUND', todo.PATHS.tasks + ' não encontrado.');
+        // Os dois conflitos são verificados antes de qualquer escrita.
+        const shopping = readTodoFile(todo.PATHS.shopping);
+        const today = clock.today();
+        // Arquivo morto primeiro, depois Tarefas.md: uma falha no meio duplica, nunca perde.
+        const moved = retrySha(n => {
+          const tasks = n === 0 ? first : readTodoFile(todo.PATHS.tasks);
+          if (tasks === null) fail('NOT_FOUND', todo.PATHS.tasks + ' não encontrado.');
+          const old = github.read(todo.PATHS.archive, undefined, '');
+          const r = todo.archive(tasks.content, old === null ? ARCHIVE_SEED : old.content, today);
+          if (old === null ? r.archived > 0 : r.archive !== old.content) writeMaintained(todo.PATHS.archive, r.archive, old);
+          if (r.tasks !== tasks.content) writeMaintained(todo.PATHS.tasks, r.tasks, tasks);
+          return r;
+        });
+        let shoppingRemoved = 0;
+        if (shopping !== null) {
+          shoppingRemoved = retrySha(n => {
+            const file = n === 0 ? shopping : readTodoFile(todo.PATHS.shopping);
+            if (file === null) return 0;
+            const r = todo.clearBought(file.content);
+            if (r.content !== file.content) writeMaintained(todo.PATHS.shopping, r.content, file);
+            return r.removed;
+          });
+        }
+        const now = clock.now();
+        let ledgerPruned = 0;
+        for (const entry of ledger.entries()) {
+          const s = entry.state;
+          if (!s || s.status !== 'done') continue;
+          if (typeof s.at !== 'number' || !Number.isFinite(s.at)) ledger.set(entry.key, Object.assign({}, s, { at: now }));
+          else if (now - s.at > LEDGER_TTL) { ledger.remove(entry.key); ledgerPruned++; }
+        }
+        return { archived: moved.archived, reopenedCleaned: moved.reopenedCleaned, shoppingRemoved, ledgerPruned };
+      });
+    }
+    return { handle, maintain };
   }
   return { create, GatewayError, LIMITS, bytes, canonical, parseStrict, safePath,
     rfc3339, interval, append, patch, base32hex };

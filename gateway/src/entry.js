@@ -26,3 +26,24 @@ function autorizarGateway() {
   PropertiesService.getScriptProperties().getProperty('TIME_ZONE');
   ScriptApp.getOAuthToken();
 }
+function dailyMaintenance() {
+  const app = GatewayAppsScript.create({ PropertiesService, Utilities, UrlFetchApp,
+    ScriptApp, CacheService, LockService }, GatewayCore, GatewaySchema, GatewayWebSearch, GatewayTodo);
+  try {
+    console.log(JSON.stringify(app.maintain()));
+  } catch (error) {
+    // Registra só o código; nunca mensagens de provedores nem credenciais.
+    const code = error && typeof error.code === 'string' ? error.code : 'INTERNAL_ERROR';
+    console.log('Manutenção falhou: ' + code);
+    throw new Error('Manutenção falhou: ' + code);
+  }
+}
+function installTriggers() {
+  const zone = PropertiesService.getScriptProperties().getProperty('TIME_ZONE');
+  if (!zone) throw new Error('TIME_ZONE não configurado.');
+  const count = () => ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'dailyMaintenance').length;
+  if (count() === 0) {
+    ScriptApp.newTrigger('dailyMaintenance').timeBased().atHour(3).everyDays(1).inTimezone(zone).create();
+  }
+  return count();
+}

@@ -382,5 +382,19 @@ test('manifesto declara apenas escopos necessários, executor proprietário e ac
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'appsscript.json'), 'utf8'));
   assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING');
   assert.equal(manifest.webapp.access, 'ANYONE_ANONYMOUS');
-  assert.deepEqual(manifest.oauthScopes.map(s => s.split('/').pop()).sort(), ['calendar.events', 'script.external_request', 'script.storage']);
+  assert.deepEqual(manifest.oauthScopes.map(s => s.split('/').pop()).sort(), ['calendar.events', 'script.external_request', 'script.scriptapp', 'script.storage']);
+});
+
+test('installTriggers instala um gatilho diário às 03:00 e não duplica', () => {
+  const f = fixture({}), chain = [], triggers = [];
+  const builder = { timeBased() { chain.push('timeBased'); return this; }, atHour(h) { chain.push('atHour:' + h); return this; },
+    everyDays(n) { chain.push('everyDays:' + n); return this; }, inTimezone(z) { chain.push('inTimezone:' + z); return this; },
+    create() { chain.push('create'); const t = { getHandlerFunction: () => 'dailyMaintenance' }; triggers.push(t); return t; } };
+  const ScriptApp = { ...f.env.ScriptApp, newTrigger(name) { chain.push('newTrigger:' + name); return builder; },
+    getProjectTriggers: () => triggers.slice() };
+  const context = { ...f.env, ScriptApp, console };
+  vm.createContext(context); vm.runInContext(bundle(), context);
+  assert.equal(context.installTriggers(), 1); assert.equal(context.installTriggers(), 1);
+  assert.deepEqual(chain, ['newTrigger:dailyMaintenance', 'timeBased', 'atHour:3', 'everyDays:1',
+    'inTimezone:America/Sao_Paulo', 'create']);
 });
