@@ -69,7 +69,7 @@ TodoView buildTodoView(const ScreenInputs &in) {
 
   if (!in.configured) {
     view.emptyText = "Configure Wi-Fi e gateway: segure PWR para o menu";
-  } else if (!cache || status == Todo::FetchStatus::Never) {
+  } else if (!cache || status == Todo::FetchStatus::Never || cache->fetchedAt == 0) {
     view.emptyText = "Sem lista ainda: BOOT atualiza";
   } else if (cache->list.entries.empty()) {
     view.emptyText = "Nada pendente hoje";

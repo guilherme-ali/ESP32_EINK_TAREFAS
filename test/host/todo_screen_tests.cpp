@@ -28,6 +28,7 @@ const EPaperPins pins = {1, 2, 3, 4, 5, 6, 0};
 Todo::Cache makeCache(int entries, int doneCount = 0) {
   Todo::Cache cache;
   cache.status = Todo::FetchStatus::Ok;
+  cache.fetchedAt = 1;
   for (int i = 0; i < entries; ++i) {
     Todo::Entry e;
     e.text = "Trocar lâmpada " + std::to_string(i);
@@ -123,6 +124,48 @@ void status() {
   CHECK(v.rows.empty() && v.footerRight.empty() && v.emptyText == "Sem lista ainda: BOOT atualiza");
 }
 
+void keepsListWhenOffline() {
+  const Todo::FetchStatus statuses[2] = {Todo::FetchStatus::Offline, Todo::FetchStatus::Conflict};
+  const char *texts[2] = {"offline", "conflito"};
+  for (int k = 0; k < 2; ++k) {
+    Todo::Cache c = makeCache(3, 1);
+    c.status = statuses[k];
+    TodoView v = buildTodoView(inputs(&c));
+    CHECK(v.rows.size() == 3 && v.emptyText.empty() && v.statusText == texts[k]);
+    CHECK(v.rows[0].text == "Trocar lâmpada 0" && v.rows[2].kind == TodoRow::Kind::Done);
+  }
+  Todo::Cache first = makeCache(0);
+  first.status = Todo::FetchStatus::Offline;
+  first.fetchedAt = 0;
+  CHECK(buildTodoView(inputs(&first)).emptyText == "Sem lista ainda: BOOT atualiza");
+}
+
+void headerFits() {
+  static const char *const days[7] = {"dom", "seg", "ter", "qua", "qui", "sex", "sáb"};
+  static const char *const months[12] = {"jan", "fev", "mar", "abr", "mai", "jun",
+                                         "jul", "ago", "set", "out", "nov", "dez"};
+  int worstDate = 0, worstStatus = 0;
+  std::string worstDateText, worstStatusText;
+  for (int d = 0; d < 7; ++d) for (int day = 1; day <= 31; ++day) for (int m = 0; m < 12; ++m) {
+    std::string s = std::string(days[d]) + ", " + std::to_string(day) + " " + months[m];
+    int w = Canvas::textWidth(s.c_str(), FONT_EMPHASIS);
+    if (w > worstDate) { worstDate = w; worstDateText = s; }
+  }
+  for (const char *s : {"conflito", "offline"}) {
+    int w = Canvas::textWidth(s, FONT_BODY);
+    if (w > worstStatus) { worstStatus = w; worstStatusText = s; }
+  }
+  for (int h = 0; h < 24; ++h) for (int mi = 0; mi < 60; ++mi) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "atualiz. %02d:%02d", h, mi);
+    int w = Canvas::textWidth(buf, FONT_BODY);
+    if (w > worstStatus) { worstStatus = w; worstStatusText = buf; }
+  }
+  std::printf("pior data '%s' = %d px; pior status '%s' = %d px; folga = %d\n", worstDateText.c_str(),
+              worstDate, worstStatusText.c_str(), worstStatus, 180 - worstDate - 6 - worstStatus);
+  CHECK(worstDate + 6 + worstStatus <= 180);
+}
+
 void date() {
   Todo::Cache c = makeCache(1);
   ScreenInputs in = inputs(&c);
@@ -192,6 +235,8 @@ int main() {
   fit();
   status();
   date();
+  keepsListWhenOffline();
+  headerFits();
   footer();
   empty();
   pixels();
