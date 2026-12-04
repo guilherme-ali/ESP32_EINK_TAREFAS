@@ -161,7 +161,7 @@ não diagnóstico de permissões. Tokens em query nunca são aceitos para POST.
 ## Ferramentas
 
 Importe ou espelhe `tool-schema.json.functionDeclarations` no executor Gemini.
-São doze declarações com `name`, `description` e `parameters`. O próprio servidor
+São treze declarações (doze de vault/calendário/tarefas mais `web_search`) com `name`, `description` e `parameters`. O próprio servidor
 valida os tipos e campos usando esse schema, além dos limites abaixo. O executor
 acrescenta `version`, `token` e `id` ao envelope; esses campos não são argumentos
 das functions. Nenhuma alteração no firmware é necessária para testar este módulo.
@@ -181,9 +181,13 @@ das functions. Nenhuma alteração no firmware é necessária para testar este m
 | `todo_move` | `item`, `section` | `{ moved, notFound, ambiguous, alreadyThere, commit, reconciled }`. |
 | `shopping_add` | `items` | `{ added, alreadyOpen, commit, reconciled }`, em `Compras.md`. |
 
-`web_search` **não é implementada nem declarada**: nenhum provedor gratuito foi
-explicitamente configurado. Uma chamada direta recebe `TOOL_DISABLED`. Não existe
-fallback de pesquisa por conhecimento do modelo, scraping ou provedor pago implícito.
+`web_search` está declarada no schema e implementada (Gemini `generateContent` com
+Google Search, em `src/web-search.js`), mas devolve `TOOL_DISABLED` a menos que as
+Script Properties `GEMINI_SEARCH_API_KEY` (chave válida), `GEMINI_SEARCH_MODEL`
+(`gemini-2.5-flash` ou `gemini-2.5-flash-lite`) e `SEARCH_FREE_CONFIRMED=true`
+(confirmação explícita do operador de que o projeto não tem faturamento) estejam
+configuradas. Não existe fallback de pesquisa por conhecimento do modelo, scraping ou
+provedor pago implícito.
 
 ### Tarefas e compras
 
