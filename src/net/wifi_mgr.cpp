@@ -293,16 +293,27 @@ void WifiManager::handleSave() {
   Settings &cfg = settings_->get();
   long refresh = cfg.refreshMinutes, fetch = cfg.fetchMinutes;
   long start = cfg.activeStartHour, end = cfg.activeEndHour;
+  String gatewayArg = server_.arg("assistant_gateway");
+  String tokenArg = server_.arg("assistant_token");
   if (server_.hasArg("connectivity_form")) {
     if (!parseUintArg(server_.arg("refresh_min"), refresh, refresh) ||
         !parseUintArg(server_.arg("fetch_min"), fetch, fetch) ||
         !parseUintArg(server_.arg("active_start"), start, start) ||
         !parseUintArg(server_.arg("active_end"), end, end) ||
-        refresh < 10 || refresh > 240 || fetch < refresh || fetch > 1440 ||
-        start < 0 || start >= end || end > 24) {
+        refresh > 65535 || fetch > 65535 || start > 255 || end > 255 ||
+        !SettingsStore::validateRefresh((uint16_t)refresh, (uint16_t)fetch, (uint8_t)start, (uint8_t)end)) {
       server_.send(400, "text/plain",
                    "Atualizacao invalida: tela 10-240 min, busca entre a tela e 1440 min, "
                    "inicio menor que o fim (0-24).");
+      return;
+    }
+    if (!gatewayArg.length()) tokenArg = "";
+    else if (!tokenArg.length()) tokenArg = cfg.assistantGatewayToken;
+    if (!SettingsStore::validateAssistant(server_.hasArg("assistant_on"), server_.arg("assistant_model").c_str(),
+                                          gatewayArg.c_str(), tokenArg.c_str(),
+                                          server_.arg("assistant_zone").c_str())) {
+      server_.send(400, "text/plain",
+                   "Assistente invalido: confira modelo, gateway (/exec), token (32-128) e fuso.");
       return;
     }
   }
@@ -322,12 +333,8 @@ void WifiManager::handleSave() {
   if (geminiKey.length() > 0) ok = settings_->saveGeminiKey(geminiKey.c_str());
   if (server_.hasArg("connectivity_form")) {
     ok = settings_->saveFreeConfirmed(server_.hasArg("free_confirmed")) && ok;
-    const String gateway = server_.arg("assistant_gateway");
-    String token = server_.arg("assistant_token");
-    if (!gateway.length()) token = "";
-    else if (!token.length()) token = cfg.assistantGatewayToken;
     ok = settings_->saveAssistant(server_.hasArg("assistant_on"), server_.arg("assistant_model").c_str(),
-                                  gateway.c_str(), token.c_str(), server_.arg("assistant_zone").c_str()) && ok;
+                                  gatewayArg.c_str(), tokenArg.c_str(), server_.arg("assistant_zone").c_str()) && ok;
     ok = settings_->saveRefresh((uint16_t)refresh, (uint16_t)fetch, (uint8_t)start, (uint8_t)end) && ok;
   }
   if (!ok) { server_.send(400, "text/plain", "Configuracao invalida ou nao foi possivel salvar."); return; }

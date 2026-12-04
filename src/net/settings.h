@@ -60,6 +60,11 @@ public:
   bool saveShowTempHumidity(bool enabled);
   bool saveAssistant(bool enabled, const char *model, const char *gatewayUrl,
                      const char *gatewayToken, const char *timeZone);
+  // Mesmas regras de saveAssistant/saveRefresh, sem gravar nada (portal valida tudo antes de salvar).
+  static bool validateAssistant(bool enabled, const char *model, const char *gatewayUrl,
+                                const char *gatewayToken, const char *timeZone);
+  static bool validateRefresh(uint16_t refreshMinutes, uint16_t fetchMinutes, uint8_t startHour,
+                              uint8_t endHour);
   bool saveRefresh(uint16_t refreshMinutes, uint16_t fetchMinutes, uint8_t startHour, uint8_t endHour);
   bool hasWifi() const { return settings_.wifiNetworkCount > 0; }
 

@@ -34,7 +34,7 @@ int main() {
   for (const char *bad : {"http://script.google.com/macros/s/d/exec", "https://evil.example/exec",
                          "https://script.google.com/macros/s/d/exec?token=x"})
     assert(!stored.saveAssistant(true, "gemini-4-live", bad, token.c_str(), "America/Sao_Paulo"));
-  assert(!stored.saveAssistant(true, "gemini-3.1-flash-live-preview", url, "short", "America/Sao_Paulo"));
+  assert(!stored.saveAssistant(true, "gemini-4-live", url, "short", "America/Sao_Paulo"));
   assert(!stored.saveAssistant(true, "gemini-4-live", url, token.c_str(), "America/Sao Paulo"));
   ++passed;
   Host::failPuts.insert("cfg/assistZone");
@@ -171,5 +171,35 @@ int main() {
     assert(b.get().refreshMinutes == 240);
     ++passed;
   }
-  std::cout << "Connectivity settings: " << passed << "/13 grupos OK\n";
+  {
+    const char *zone = "America/Sao_Paulo";
+    assert(SettingsStore::validateAssistant(true, "gemini-4-live", url, token.c_str(), zone));
+    assert(SettingsStore::validateAssistant(false, "", "", "", zone));
+    assert(!SettingsStore::validateAssistant(true, "gemini-3.1-flash-live-preview", url, token.c_str(), zone));
+    assert(!SettingsStore::validateAssistant(true, "", url, token.c_str(), zone));
+    assert(!SettingsStore::validateAssistant(true, "gemini-4-live", "http://x/exec", token.c_str(), zone));
+    assert(!SettingsStore::validateAssistant(true, "gemini-4-live", url, "short", zone));
+    assert(!SettingsStore::validateAssistant(true, "gemini-4-live", "", token.c_str(), zone));
+    assert(!SettingsStore::validateAssistant(true, "gemini-4-live", url, token.c_str(), "America/Sao Paulo"));
+    assert(!SettingsStore::validateAssistant(true, "gemini-4-live", url, token.c_str(), ""));
+    const struct { uint16_t r, f; uint8_t s, e; } corrupt[] = {
+      {0, 120, 7, 23}, {30, 20, 7, 23}, {30, 120, 23, 7}, {30, 120, 7, 25}, {300, 400, 7, 23}, {30, 2000, 7, 23}};
+    for (const auto &c : corrupt) {
+      Host::resetNvs();
+      Host::seedNvs("refreshMin", c.r); Host::seedNvs("fetchMin", c.f);
+      Host::seedNvs("activeStart", c.s); Host::seedNvs("activeEnd", c.e);
+      SettingsStore l;
+      assert(l.begin());
+      assert(l.get().refreshMinutes == 30 && l.get().fetchMinutes == 120);
+      assert(l.get().activeStartHour == 7 && l.get().activeEndHour == 23);
+      assert(std::get<uint16_t>(Host::nvs["cfg"]["refreshMin"]) == c.r);
+    }
+    Host::resetNvs();
+    Host::seedNvs("refreshMin", uint16_t(60)); Host::seedNvs("fetchMin", uint16_t(180));
+    Host::seedNvs("activeStart", uint8_t(6)); Host::seedNvs("activeEnd", uint8_t(22));
+    SettingsStore ok;
+    assert(ok.begin() && ok.get().refreshMinutes == 60 && ok.get().activeEndHour == 22);
+    ++passed;
+  }
+  std::cout << "Connectivity settings: " << passed << "/14 grupos OK\n";
 }

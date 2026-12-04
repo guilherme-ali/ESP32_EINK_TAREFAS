@@ -80,6 +80,13 @@ void SettingsStore::load() {
   settings_.fetchMinutes = prefs.getUShort("fetchMin", 120);
   settings_.activeStartHour = prefs.getUChar("activeStart", 7);
   settings_.activeEndHour = prefs.getUChar("activeEnd", 23);
+  // Conjunto corrompido na NVS (0 min, inicio >= fim...) causaria laco de
+  // despertar: volta aos padroes sem reescrever a NVS.
+  if (!validateRefresh(settings_.refreshMinutes, settings_.fetchMinutes,
+                       settings_.activeStartHour, settings_.activeEndHour)) {
+    settings_.refreshMinutes = 30; settings_.fetchMinutes = 120;
+    settings_.activeStartHour = 7; settings_.activeEndHour = 23;
+  }
 }
 
 bool SettingsStore::saveWifiNetwork(const char *ssid, const char *pass) {
@@ -169,10 +176,15 @@ bool SettingsStore::saveMicGain(float db) {
   return true;
 }
 
+bool SettingsStore::validateRefresh(uint16_t refreshMinutes, uint16_t fetchMinutes,
+                                    uint8_t startHour, uint8_t endHour) {
+  return refreshMinutes >= 10 && refreshMinutes <= 240 && fetchMinutes >= refreshMinutes &&
+         fetchMinutes <= 1440 && startHour < endHour && endHour <= 24;
+}
+
 bool SettingsStore::saveRefresh(uint16_t refreshMinutes, uint16_t fetchMinutes,
                                 uint8_t startHour, uint8_t endHour) {
-  if (refreshMinutes < 10 || refreshMinutes > 240 || fetchMinutes < refreshMinutes ||
-      fetchMinutes > 1440 || startHour >= endHour || endHour > 24) return false;
+  if (!validateRefresh(refreshMinutes, fetchMinutes, startHour, endHour)) return false;
   const Settings old = settings_;
   if (prefs.putUShort("refreshMin", refreshMinutes) != sizeof(uint16_t) ||
       prefs.putUShort("fetchMin", fetchMinutes) != sizeof(uint16_t) ||
@@ -210,13 +222,13 @@ bool SettingsStore::saveShowTempHumidity(bool enabled) {
   return true;
 }
 
-bool SettingsStore::saveAssistant(bool enabled, const char *model, const char *url,
-                                  const char *token, const char *zone) {
+bool SettingsStore::validateAssistant(bool enabled, const char *model, const char *url,
+                                      const char *token, const char *zone) {
   if (!model || !url || !token || !zone ||
-      strlen(model) >= sizeof(settings_.assistantModel) ||
-      strlen(url) >= sizeof(settings_.assistantGatewayUrl) ||
-      strlen(token) >= sizeof(settings_.assistantGatewayToken) ||
-      !zone[0] || strlen(zone) >= sizeof(settings_.assistantTimeZone)) return false;
+      strlen(model) >= sizeof(Settings::assistantModel) ||
+      strlen(url) >= sizeof(Settings::assistantGatewayUrl) ||
+      strlen(token) >= sizeof(Settings::assistantGatewayToken) ||
+      !zone[0] || strlen(zone) >= sizeof(Settings::assistantTimeZone)) return false;
   const char *normalized = !strncmp(model, "models/", 7) ? model + 7 : model;
   if (model[0] && strcmp(normalized, "gemini-4-live") &&
       strcmp(normalized, "gemini-3.8-live")) return false;
@@ -231,6 +243,12 @@ bool SettingsStore::saveAssistant(bool enabled, const char *model, const char *u
         endpoint.indexOf('#') >= 0 || endpoint.indexOf('\r') >= 0 || endpoint.indexOf('\n') >= 0 ||
         strlen(token) < 32) return false;
   } else if (token[0]) return false;
+  return true;
+}
+
+bool SettingsStore::saveAssistant(bool enabled, const char *model, const char *url,
+                                  const char *token, const char *zone) {
+  if (!validateAssistant(enabled, model, url, token, zone)) return false;
   const Settings old = settings_;
   if (!persistBool("assistOn", enabled) || !persistString("assistModel", model) ||
       !persistString("assistUrl", url) || !persistString("assistToken", token) ||
