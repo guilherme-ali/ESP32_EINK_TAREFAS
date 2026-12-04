@@ -149,5 +149,27 @@ int main() {
     assert(std::get<float>(Host::nvs["cfg"]["micGain"]) == 12.0f);
     ++passed;
   }
-  std::cout << "Connectivity settings: " << passed << "/12 grupos OK\n";
+  {
+    const struct { const char *stored; const char *expected; } models[] = {
+      {"gemini-3.1-flash-live-preview", "gemini-4-live"}, {"gemini-3.8-live", "gemini-3.8-live"},
+      {"", "gemini-4-live"}, {"gemini-4-live", "gemini-4-live"}, {"outro-modelo", "gemini-4-live"}};
+    for (const auto &c : models) {
+      Host::resetNvs();
+      Host::seedNvs("assistModel", std::string(c.stored));
+      SettingsStore loaded;
+      assert(loaded.begin());
+      assert(!strcmp(loaded.get().assistantModel, c.expected));
+      assert(std::get<std::string>(Host::nvs["cfg"]["assistModel"]) == c.stored);
+    }
+    Host::resetNvs();
+    SettingsStore b;
+    assert(b.begin());
+    assert(!b.saveRefresh(9, 120, 7, 23) && !b.saveRefresh(241, 1440, 7, 23));
+    assert(b.saveRefresh(10, 120, 7, 23) && b.saveRefresh(240, 240, 7, 23));
+    assert(!b.saveRefresh(60, 59, 7, 23) && !b.saveRefresh(30, 1441, 7, 23));
+    assert(!b.saveRefresh(30, 120, 8, 8) && !b.saveRefresh(30, 120, 9, 8) && !b.saveRefresh(30, 120, 7, 25));
+    assert(b.get().refreshMinutes == 240);
+    ++passed;
+  }
+  std::cout << "Connectivity settings: " << passed << "/13 grupos OK\n";
 }

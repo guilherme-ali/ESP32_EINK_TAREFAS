@@ -67,7 +67,11 @@ void SettingsStore::load() {
   settings_.assistantEnabled = prefs.getBool("assistOn", false);
   char model[sizeof(settings_.assistantModel)] = "";
   prefs.getString("assistModel", model, sizeof(model));
-  if (model[0]) strlcpy(settings_.assistantModel, model, sizeof(settings_.assistantModel));
+  // Valor vazio ou fora da allowlist (ex.: modelo legado) carrega o padrao,
+  // sem reescrever a NVS; o portal grava o que o usuario enviar.
+  const char *normalizedModel = !strncmp(model, "models/", 7) ? model + 7 : model;
+  if (!strcmp(normalizedModel, "gemini-4-live") || !strcmp(normalizedModel, "gemini-3.8-live"))
+    strlcpy(settings_.assistantModel, model, sizeof(settings_.assistantModel));
   prefs.getString("assistUrl", settings_.assistantGatewayUrl, sizeof(settings_.assistantGatewayUrl));
   prefs.getString("assistToken", settings_.assistantGatewayToken, sizeof(settings_.assistantGatewayToken));
   String zone = prefs.getString("assistZone", settings_.assistantTimeZone);
