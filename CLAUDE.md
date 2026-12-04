@@ -1,0 +1,5 @@
+- Rode as checagens do gateway a partir de `gateway/` com `npm run lint`, `npm test` e `npm run build`.
+- `gateway/dist/Code.gs` é gerado por `npm run build`.
+- Verificações dos módulos assistant usam `test/host/assistant_check.py`, que não executa PlatformIO.
+- O firmware de uso real é o ambiente `battery`: `pio run -e battery`.
+- Repositório público: nada pessoal em código, testes, docs ou commits.
