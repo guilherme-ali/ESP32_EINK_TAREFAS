@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <LittleFS.h>
 #include <Wire.h>
 #include <esp_sleep.h>
 #include <esp_heap_caps.h>
@@ -19,16 +18,9 @@
 #include "board/wake_intent.h"
 #include "display/epaper.h"
 #include "ui/canvas.h"
-#include "ui/wallpapers.h"
-#include "ui/lockscreen.h"
 #include "audio/codec.h"
-#include "audio/recorder.h"
-#include "audio/player.h"
-#include "storage/notes.h"
 #include "net/settings.h"
 #include "net/wifi_mgr.h"
-#include "net/stt.h"
-#include "net/gdrive.h"
 #include "app/app.h"
 
 static BoardPower power(PIN_EPD_PWR, PIN_AUDIO_PWR, PIN_VBAT_PWR);
@@ -36,13 +28,8 @@ static Rtc rtc;
 static Shtc3 shtc3;
 static Buttons buttons;
 static AudioCodec codec;
-static Recorder recorder;
-static Player player;
-static NotesStore notes;
 static SettingsStore settingsStore;
 static WifiManager wifiMgr;
-static SttClient sttClient;
-static GDriveClient gdrive;
 
 static EPaperPins epdPins = {
   .cs = PIN_EPD_CS, .dc = PIN_EPD_DC, .rst = PIN_EPD_RST, .busy = PIN_EPD_BUSY,
@@ -50,15 +37,12 @@ static EPaperPins epdPins = {
 };
 static EPaperDisplay epd(200, 200, epdPins);
 static Canvas canvas(epd);
-static LockScreen lockScreen(epd, canvas);
 
-// A UI interativa inteira (tela inicial, gravacao, menus, notas,
-// configuracoes) vive na maquina de estados de App - main.cpp so cuida
-// do que roda uma vez no boot (Wi-Fi, pareamento do Drive, NTP) e do
-// caminho do sono (tela de bloqueio, deep sleep), que mexem direto com
-// esp_sleep e ficam fora do loop de botoes do App.
-static App app(epd, canvas, notes, settingsStore, codec, recorder, player, wifiMgr, sttClient,
-               gdrive, rtc, shtc3);
+// A UI interativa inteira (tela inicial, menus, configuracoes, assistente)
+// vive na maquina de estados de App - main.cpp so cuida do que roda uma
+// vez no boot (Wi-Fi, NTP) e do caminho do sono (deep sleep), que mexem
+// direto com esp_sleep e ficam fora do loop de botoes do App.
+static App app(epd, canvas, settingsStore, codec, wifiMgr, rtc, shtc3);
 static bool sleepPending = false;
 static bool sleepDeferred = false;
 static bool uiStarted = false;
@@ -76,13 +60,12 @@ static void printBootMetrics() {
   Serial.printf("[PowerState] codec_quiescent=%d epd_ready=%d epd_healthy=%d can_sleep=%d display_busy=%d\n",
                 codec.quiescent(), displayBusy ? -1 : epd.ready(), displayBusy ? -1 : epd.healthy(),
                 app.canSleep(), displayBusy);
-  Serial.printf("[BootMetrics] entry_us=%lu button_observed_us=%lu settings_ready_us=%lu audio_ready_us=%lu first_block_us=%lu fs_ready_us=%lu intent_us=%lu checkpoint_us=%lu display_ready_us=%lu ui_ready_us=%lu valid_audio_us=unmeasured heap_internal=%u largest_internal=%u psram_free=%u\n",
+  Serial.printf("[BootMetrics] entry_us=%lu button_observed_us=%lu settings_ready_us=%lu audio_ready_us=%lu first_block_us=%lu intent_us=%lu checkpoint_us=%lu display_ready_us=%lu ui_ready_us=%lu valid_audio_us=unmeasured heap_internal=%u largest_internal=%u psram_free=%u\n",
                 (unsigned long)BootTrace::get(BootTrace::Entry),
                 (unsigned long)BootTrace::get(BootTrace::ButtonObserved),
                 (unsigned long)BootTrace::get(BootTrace::SettingsReady),
                 (unsigned long)BootTrace::get(BootTrace::AudioReady),
                 (unsigned long)BootTrace::get(BootTrace::FirstBlock),
-                (unsigned long)BootTrace::get(BootTrace::FilesystemReady),
                 (unsigned long)BootTrace::get(BootTrace::IntentResolved),
                 (unsigned long)BootTrace::get(BootTrace::FirstCheckpoint),
                 (unsigned long)BootTrace::get(BootTrace::DisplayReady),
@@ -122,18 +105,9 @@ static void sampleButtons(void *) {
   }
 }
 
-// Sobrevive ao deep sleep (RTC memory) - o wallpaper da tela de
-// descanso fica o mesmo durante todo um periodo de descanso, so muda
-// quando um novo periodo comeca (o usuario mexeu no aparelho e ele
-// voltou a ficar ocioso - ver markActivity()).
-RTC_DATA_ATTR static int rtcWallpaperIndex = -1;
-
-static void markActivity() { rtcWallpaperIndex = -1; }
-
 static void onButtonEvent(BtnId id, BtnAction action) {
   if (sleepPending || buttonQueueFailed) return;
   if (action == BtnAction::PressDown) sleepDeferred = false;
-  markActivity();
   const uint32_t dispatchedMs = millis();
   const uint32_t observedMs = buttons.lastEventObservedMs();
   app.onButton(id, action);
@@ -160,25 +134,12 @@ static void drawWifiSetupScreen(const String &line1, const String &line2) {
 }
 
 static bool g_skipWifiSetup = false;
-static bool g_cancelDrivePairing = false;
 static bool g_ntpPending = false;
 static uint32_t g_ntpPollAt = 0;
 static void onWifiSetupButtonEvent(BtnId id, BtnAction action) {
   if (id == BtnId::Boot && action == BtnAction::LongPress) {
     g_skipWifiSetup = true;
   }
-}
-
-static void onDrivePairingButton(BtnId id, BtnAction action) {
-  if (action == BtnAction::LongPress || (id == BtnId::Pwr && action == BtnAction::ShortClick)) {
-    g_cancelDrivePairing = true;
-  }
-}
-
-static bool serviceDrivePairing() {
-  buttons.poll();
-  wifiMgr.loop();
-  return !g_cancelDrivePairing;
 }
 
 // O PCF85063 nao tem como saber a hora certa sozinho - so acerta com
@@ -208,63 +169,24 @@ static void serviceNtpRtc() {
                 dt.day, dt.hour, dt.minute, dt.second);
 }
 
-static void drawDrivePairingScreen(const char *userCode, const char *verificationUrl) {
-  Serial.printf("[Drive] Autorize em %s com o codigo %s\n", verificationUrl, userCode);
-  canvas.clear(EPD_WHITE);
-  canvas.drawText(8, 8, "autorizar google drive", EPD_BLACK, FONT_EMPHASIS);
-  canvas.drawFastHLine(8, 30, 184, EPD_BLACK);
-  canvas.drawText(8, 42, "Acesse:", EPD_BLACK, FONT_BODY);
-  canvas.drawText(8, 56, verificationUrl, EPD_BLACK, FONT_BODY);
-  canvas.drawText(8, 78, "Digite o codigo:", EPD_BLACK, FONT_BODY);
-  canvas.drawText(8, 94, userCode, EPD_BLACK, FONT_EMPHASIS);
-  epd.displayPart();
-}
-
-// So roda quando o usuario ja configurou Client ID/Secret pelo portal
-// mas ainda nao autorizou (sem refresh_token salvo) - mostra o codigo
-// de pareamento e espera o usuario aprovar em outro aparelho.
-static void runDrivePairingIfNeeded() {
-  if (WiFi.status() != WL_CONNECTED) return;
-  if (!settingsStore.hasDriveApp() || settingsStore.hasDriveAuth()) return;
-
-  g_cancelDrivePairing = false;
-  buttons.setCallback(onDrivePairingButton);
-  bool paired = gdrive.pairDevice(settingsStore, drawDrivePairingScreen, serviceDrivePairing);
-  buttons.setCallback(onButtonEvent);
-  if (paired) {
-    Serial.println("[Drive] Novo pareamento concluido e salvo.");
-    canvas.clear(EPD_WHITE);
-    canvas.drawText(8, 90, "Google Drive", EPD_BLACK, FONT_EMPHASIS);
-    canvas.drawText(8, 110, "autorizado!", EPD_BLACK, FONT_BODY);
-    epd.displayPart();
-    delay(2000);
-  } else {
-    Serial.printf("[Drive] Pareamento: %s\n", gdrive.lastError().c_str());
-  }
-}
-
-// Callback que o App chama sob demanda (Sincronizar, menu Wi-Fi) pra
-// ligar o radio, escanear e conectar na rede salva mais forte por
-// perto. Aproveita a conexao pra tambem acertar o relogio via NTP e
-// checar o pareamento do Drive, do jeito que era feito so no boot antes.
+// Callback que o App chama sob demanda (menu Wi-Fi) pra ligar o radio,
+// escanear e conectar na rede salva mais forte por perto. Aproveita a
+// conexao pra tambem acertar o relogio via NTP.
 static bool onConnectRequested() {
   app.prepareMainUi();
   bool ok = wifiMgr.connect(settingsStore, 15000);
-  if (ok) {
-    if (wifiMgr.isConnected()) syncRtcFromNtp();
-    runDrivePairingIfNeeded();
-  }
+  if (ok && wifiMgr.isConnected()) syncRtcFromNtp();
   return ok;
 }
 
-// Callback do worker: não manipula tela/botões nem inicia OAuth interativo.
+// Callback do worker: não manipula tela/botões.
 static bool onAssistantConnectRequested() {
   return wifiMgr.connect(settingsStore, 15000);
 }
 
 // Callback que o App chama a partir do menu Wi-Fi ("Portal") pra
-// configurar STT/Drive (campos longos demais pro teclado de 2 botoes)
-// ou cadastrar Wi-Fi pelo celular. Sobe o Access Point, mostra a tela
+// configurar chaves e gateway (campos longos demais pro teclado de 2
+// botoes) ou cadastrar Wi-Fi pelo celular. Sobe o Access Point, mostra a tela
 // de instrucoes e bloqueia ate BOOT longo (ou ate o portal salvar, que
 // reinicia o ESP sozinho).
 static void onPortalRequested() {
@@ -291,20 +213,16 @@ static void onPortalRequested() {
 // Roda so no boot. No uso normal o radio fica desligado (WIFI_OFF) e so
 // liga sob demanda (ver onConnectRequested/onPortalRequested acima) -
 // o portal automatico aqui e so pro PRIMEIRO uso, quando ainda nao ha
-// nenhuma rede nem STT/Drive configurados (sem isso nao haveria como
-// entrar com nada pela primeira vez).
+// nenhuma rede Wi-Fi salva (sem isso nao haveria como conectar pela
+// primeira vez).
 static void runWifiSetup() {
-  const Settings &cfg = settingsStore.get();
-  bool needsInitialSetup =
-      cfg.wifiNetworkCount == 0 && cfg.sttEndpoint[0] == '\0' && !settingsStore.hasDriveApp();
-
-  if (!needsInitialSetup) {
+  if (settingsStore.get().wifiNetworkCount != 0) {
     WiFi.mode(WIFI_OFF);
-    Serial.println("Wi-Fi desligado - conecta sob demanda (Sincronizar ou menu Wi-Fi).");
+    Serial.println("Wi-Fi desligado - conecta sob demanda (menu Wi-Fi ou assistente).");
     return;
   }
 
-  Serial.println("Primeiro uso: nenhuma rede/config encontrada, abrindo portal.");
+  Serial.println("Primeiro uso: nenhuma rede salva, abrindo portal.");
   onPortalRequested();
 }
 
@@ -324,7 +242,7 @@ static bool holdPowerRailsAndSleep() {
   gpio_deep_sleep_hold_en();
 
   // So os dominios que sabemos que nao precisamos - RTC_SLOW_MEM fica
-  // ligado no default (guarda os RTC_DATA_ATTR, ex. rtcWallpaperIndex).
+  // ligado no default (guarda os RTC_DATA_ATTR, ex. rtcSleepEntries).
   if (esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_FAST_MEM, ESP_PD_OPTION_OFF) != ESP_OK ||
       esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL, ESP_PD_OPTION_OFF) != ESP_OK ||
       esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_OFF) != ESP_OK) return false;
@@ -337,17 +255,14 @@ static bool holdPowerRailsAndSleep() {
   esp_deep_sleep_start();
 }
 
-// Desenha a tela de bloqueio (so o wallpaper, sorteado uma vez por
-// periodo de descanso - sem cartao/relogio/status, que agora vivem na
-// tela inicial) e desliga a alimentacao do e-paper - o painel e
-// biestavel, entao a imagem fica visivel sem energia. Unico jeito de
+// Desliga a alimentacao do e-paper sem desenhar nada novo - o painel e
+// biestavel, entao a ultima imagem fica visivel sem energia. Unico jeito de
 // acordar: os botoes (ext1) - sem wake por timer, o aparelho so liga
 // quando voce mexe nele.
 static void enterScreensaver() {
   if (sleepPending) return;
   if (!app.canSleep()) {
-    if (app.feedbackBusy() && !app.isAudioActive() && !app.isSyncActive() && !app.isExportActive())
-      sleepDeferred = true;
+    if (app.feedbackBusy() && !app.isAudioActive()) sleepDeferred = true;
     return;
   }
   sleepDeferred = false;
@@ -360,13 +275,6 @@ static void enterScreensaver() {
   codec.end();
   Serial.println("[Sleep] Preparando repouso; aguardando soltura dos botoes.");
 
-  if (rtcWallpaperIndex < 0) {
-    rtcWallpaperIndex = settingsStore.get().wallpaperChoice >= 0
-                             ? settingsStore.get().wallpaperChoice % WALLPAPER_COUNT
-                             : random(WALLPAPER_COUNT);
-  }
-
-  if (epd.ready() && epd.init()) lockScreen.draw(rtcWallpaperIndex);
   power.epdOff();
   epd.invalidatePower();
   power.audioOff();
@@ -407,7 +315,7 @@ void setup() {
   if (psramFound()) heap_caps_malloc_extmem_enable(512);
   Serial.println("=================================");
   Serial.printf("[Boot] reset_reason=%d wakeup=%d\n", (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
-  Serial.println("Gravador de Ideias - sincronizacao otimizada v3");
+  Serial.println("Painel de Tarefas");
   Serial.println("=================================");
 
   settingsStore.begin();
@@ -417,11 +325,6 @@ void setup() {
   if (!app.beginFeedback(powerOnFeedbackDisplay))
     Serial.println("[DisplayFeedback] Worker indisponivel; captura permanece prioritaria.");
   if (captureWake) app.prepareWakeCapture();
-  const bool mounted = LittleFS.begin(false);
-  const bool storageReady = mounted && notes.begin();
-  app.setStorageReady(storageReady);
-  BootTrace::mark(BootTrace::FilesystemReady);
-  if (!storageReady) Serial.println("[Storage] Falha ao montar/preparar notas; sem formatacao automatica.");
   if (!rtc.begin(PIN_I2C_SDA, PIN_I2C_SCL))
     Serial.println("!! AVISO: RTC PCF85063 nao respondeu no I2C.");
   // O relógio de sistema também precisa existir antes de qualquer conexão.
@@ -442,9 +345,9 @@ void setup() {
   }
   app.begin(enterScreensaver, onConnectRequested, onPortalRequested, onAssistantConnectRequested,
             prepareUi, captureWake);
-  // Waking must never divert a local note or PWR->Home into onboarding.
-  // First-use portal remains available on cold boot and explicitly in menus.
-  if (wake != ESP_SLEEP_WAKEUP_EXT1) { runWifiSetup(); runDrivePairingIfNeeded(); }
+  // Waking must never divert PWR->Home into onboarding. The first-use
+  // portal (no saved Wi-Fi) remains available on cold boot and in menus.
+  if (wake != ESP_SLEEP_WAKEUP_EXT1) runWifiSetup();
 }
 
 void loop() {
@@ -494,7 +397,7 @@ void loop() {
     delay(5);
     return;
   }
-  if (!app.isSyncActive() && !app.isAudioActive() && !app.isExportActive()) wifiMgr.loop();
+  if (!app.isAudioActive()) wifiMgr.loop();
   serviceNtpRtc();
   app.loop();
 #if ARDUINO_USB_CDC_ON_BOOT

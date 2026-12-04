@@ -13,18 +13,17 @@ import serial
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", default="status",
-                        choices=["listen", "status", "battery", "boot-metrics", "sleep", "feedback-start", "feedback-cold", "feedback-stop", "power-selftest 1", "power-selftest 30", "sync", "sync-one", "wifi", "repair-drive", "stayawake 0", "stayawake 1",
+                        choices=["listen", "status", "battery", "boot-metrics", "sleep", "feedback-start", "feedback-cold", "feedback-stop", "wifi", "stayawake 0", "stayawake 1",
                                  "assistant-start", "assistant-release", "assistant-cancel",
                                   "assistant-ptt", "assistant-models", "assistant-enable"])
     parser.add_argument("--port", default="COM7")
-    parser.add_argument("--timeout", type=float,
-                        help="Padrao: 600 s no ensaio de 30 repeticoes, 120 s no ensaio simples e 30 s nos demais")
+    parser.add_argument("--timeout", type=float, help="Padrao: 30 s")
     parser.add_argument("--log", type=Path, help="Registra texto serial em arquivo novo; diretorio deve existir")
     parser.add_argument("--capture-seconds", type=float, default=2.5,
                         help="Duracao de captura de assistant-ptt (0 < segundos <= 30)")
     args = parser.parse_args()
     if args.timeout is None:
-        args.timeout = 600 if args.command == "power-selftest 30" else 120 if args.command == "power-selftest 1" else 30
+        args.timeout = 30
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout precisa ser positivo e finito")
     if not 0 < args.capture_seconds <= 30:
@@ -53,18 +52,12 @@ def main():
         ptt_release_at = time.monotonic() + args.capture_seconds if args.command == "assistant-ptt" else None
         done = False
         last_data = time.monotonic()
-        if args.command == "sync":
-            markers = ("[Sync] IA:",)
-        elif args.command == "sync-one":
-            markers = ("[Sync] Arquivos confirmados", "[Sync] Drive:", "[Sync] Transcricao:", "[Sync] Markdown:")
-        elif args.command == "assistant-ptt":
+        if args.command == "assistant-ptt":
             markers = ("[AssistantDone]",)
         elif args.command == "listen":
-            markers = ("[Diag]", "[Status]", "[Sync] IA:", "[Sync] Arquivos confirmados", "[Sync] Drive:", "[Sync] Transcricao:", "[Sync] Markdown:", "[AssistantDone]")
+            markers = ("[Diag]", "[Status]", "[AssistantDone]")
         elif args.command == "status":
             markers = ("[DiagDone] status",)
-        elif args.command.startswith("power-selftest "):
-            markers = ("[PowerTestDone]",)
         elif args.command in ("feedback-start", "feedback-cold"):
             markers = ("[ListeningFeedback]",)
         elif args.command == "wifi":
@@ -98,9 +91,6 @@ def main():
             elif done and time.monotonic() - last_data >= 1:
                 break
         print(decoder.decode(b"", final=True), end="", flush=True)
-        if args.command.startswith("power-selftest ") and "[PowerTestResult] success=1" not in received.splitlines():
-            print("Ensaio de energia/captura falhou ou ficou incompleto.", file=sys.stderr)
-            return 2
         if args.command in ("feedback-start", "feedback-cold"):
             expected = "[FeedbackTest] cold_started=1" if args.command == "feedback-cold" else "[FeedbackTest] started=1"
             after_ack = received.split(expected, 1)[-1] if expected in received else ""

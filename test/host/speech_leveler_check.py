@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", action="store_true", help="Also exercise real AssistantJob, CDC 0 and 1")
-    parser.add_argument("--player", action="store_true", help="Also exercise real Player/codec/driver, CDC 0 and 1")
     args = parser.parse_args()
     cxx = shutil.which(os.environ.get("CXX", "g++"))
     if not cxx:
@@ -44,26 +43,6 @@ def main():
                                cwd=ROOT, check=True, timeout=120)
                 print(f"Assistant real playback, CDC={cdc}", flush=True)
                 subprocess.run([str(runtime)], cwd=ROOT, check=True, timeout=180)
-        if args.player:
-            cc = shutil.which(os.environ.get("CC", str(Path(cxx).with_name("gcc.exe")) if os.name == "nt" else "gcc"))
-            if not cc:
-                raise RuntimeError("Host C compiler not found")
-            flags = ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Ilib/es8311",
-                     "-Itest/host/audio_codec_tests_stubs", "-Itest/host/stubs"]
-            objects = []
-            for name in ("es8311", "esp_codec_dev_vol"):
-                obj = Path(tmp) / f"{name}.o"
-                subprocess.run([cc, "-std=c11", *flags, "-c", f"lib/es8311/{name}.c", "-o", str(obj)],
-                               cwd=ROOT, check=True, timeout=120)
-                objects.append(str(obj))
-            for cdc in (0, 1):
-                player = Path(tmp) / (f"player_cdc{cdc}" + (".exe" if os.name == "nt" else ""))
-                subprocess.run([cxx, "-std=c++17", *flags, "-DAUDIO_CODEC_TEST_HOOKS", f"-DARDUINO_USB_CDC_ON_BOOT={cdc}",
-                                "src/audio/codec.cpp", "src/audio/tone_test.cpp", "src/audio/player.cpp",
-                                "test/host/audio_codec_lifecycle_tests.cpp", *objects, "-Wl,--wrap=calloc", "-Wl,--wrap=free",
-                                "-o", str(player)], cwd=ROOT, check=True, timeout=120)
-                print(f"Player real playback, CDC={cdc}", flush=True)
-                subprocess.run([str(player)], cwd=ROOT, check=True, timeout=180)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,4 @@
 #include "wifi_mgr.h"
-#include "../storage/note_files.h"
-#include <LittleFS.h>
 #include <Preferences.h>
 
 namespace {
@@ -192,8 +190,6 @@ void WifiManager::startServerOnce() {
   if (!routesRegistered_) {
   server_.on("/", HTTP_GET, [this]() { handleRoot(); });
   server_.on("/save", HTTP_POST, [this]() { handleSave(); });
-  server_.on("/notes", HTTP_GET, [this]() { handleListNotes(); });
-  server_.on("/note", HTTP_GET, [this]() { handleGetNote(); });
   routesRegistered_ = true;
   }
   server_.begin();
@@ -207,57 +203,6 @@ int WifiManager::scan() {
 
 String WifiManager::scanSsid(int i) const { return WiFi.SSID(i); }
 int WifiManager::scanRssi(int i) const { return WiFi.RSSI(i); }
-
-// GET /notes - lista em texto simples os arquivos de /notes, um por
-// linha, com tamanho em bytes. Usado pra achar o nome antes de baixar
-// com /note?name=... (nao existe UI pra isso - e ferramenta de debug).
-void WifiManager::handleListNotes() {
-  File dir = LittleFS.open("/notes");
-  if (!dir || !dir.isDirectory()) {
-    server_.send(404, "text/plain", "sem /notes");
-    return;
-  }
-  String out;
-  File f = dir.openNextFile();
-  while (f) {
-    if (!f.isDirectory()) {
-      String name = f.name();
-      int slash = name.lastIndexOf('/');
-      if (slash >= 0) name = name.substring(slash + 1);
-      size_t size = f.size();
-      if (name.endsWith(".wav")) {
-        File audio = NoteFiles::openRead("/notes/" + name);
-        if (audio) size = audio.size();
-      }
-      out += name + "\t" + String((unsigned long)size) + "\n";
-    }
-    f = dir.openNextFile();
-  }
-  server_.send(200, "text/plain", out);
-}
-
-// GET /note?name=ARQUIVO.wav - baixa o arquivo bruto de /notes. So pra
-// diagnostico (baixar e ouvir/analisar no PC) - sem essa rota nao tem
-// como tirar um WAV do dispositivo sem sincronizar pro Drive.
-void WifiManager::handleGetNote() {
-  if (!server_.hasArg("name")) {
-    server_.send(400, "text/plain", "falta ?name=");
-    return;
-  }
-  String name = server_.arg("name");
-  if (name.indexOf('/') >= 0 || name.indexOf("..") >= 0) {
-    server_.send(400, "text/plain", "nome invalido");
-    return;
-  }
-  String path = "/notes/" + name;
-  File f = NoteFiles::openRead(path);
-  if (!f) {
-    server_.send(404, "text/plain", "nao encontrado");
-    return;
-  }
-  server_.streamFile(f, "application/octet-stream");
-  f.close();
-}
 
 void WifiManager::handleRoot() {
   const Settings &cfg = settings_->get();

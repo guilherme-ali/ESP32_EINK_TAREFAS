@@ -1,6 +1,4 @@
 #include "../../src/audio/codec.h"
-#include "../../src/audio/player.h"
-#include "../../src/audio/wav.h"
 #include "../../src/audio/speech_leveler.h"
 #include "../../src/audio/tone_test.h"
 #include "../../src/config/pins.h"
@@ -25,16 +23,6 @@ unsigned allocations = 0;
 uint32_t expectedSettle = 0;
 bool expectedBoth = false;
 unsigned settles = 0;
-std::string wav;
-bool missingFile = false;
-size_t fileReadLimit = SIZE_MAX;
-std::string playerPcm;
-uint8_t playerDacReg = 0;
-void collectPlayerPcm(const void *data, size_t bytes) {
-  if (bytes) playerDacReg = Wire.registers[0x32];
-  playerPcm.append(static_cast<const char *>(data), bytes);
-}
-
 bool muted() { return (Wire.registers[0x31] & 0x60) == 0x60; }
 void checkSettle(uint32_t ms) {
   if (!expectedSettle || ms != expectedSettle) return;
@@ -58,11 +46,8 @@ void reset() {
   Host::i2s = Host::I2sState();
   Host::paHighWrites = 0;
   Host::gpioWriteHook = checkPa;
-  missingFile = false;
-  fileReadLimit = SIZE_MAX;
   failAllocation = false;
   allocations = settles = 0;
-  playerDacReg = 0;
   expectedSettle = 0;
   Host::delayHook = checkSettle;
   Host::serialWriteHook = nullptr;
@@ -142,9 +127,6 @@ extern "C" void *__wrap_calloc(size_t count, size_t size) {
 extern "C" void __wrap_free(void *p) {
   if (p) { assert(liveHandles); --liveHandles; }
   __real_free(p);
-}
-namespace NoteFiles {
-File openRead(const String &) { return missingFile ? File() : File(wav, fileReadLimit); }
 }
 
 int main() {
@@ -344,101 +326,6 @@ int main() {
       std::free(const_cast<audio_codec_if_t *>(driver));
     }
     assert(liveHandles == 0);
-    ++passed;
-  }
-  // Player always ends, handles partial/failed writes, and drains the queued tail.
-  {
-    WavHeader hdr = makeWavHeader(16000, 1, 8);
-    wav.assign((const char *)&hdr, sizeof(hdr));
-    wav.append(8, '\x12');
-    const std::string original = wav;
-    SpeechLeveler reference; assert(reference.configure(16000));
-    std::string expected;
-    auto append = [&](int16_t value) {
-      expected.append(reinterpret_cast<const char *>(&value), sizeof(value));
-      expected.append(reinterpret_cast<const char *>(&value), sizeof(value));
-    };
-    for (int i = 0; i < 4; ++i) append(reference.process(0x1212));
-    int16_t tail = 0;
-    while (reference.flush(tail)) append(tail);
-    assert(reference.hardGuardSamples() == 0);
-    expected.append(4096 * 4, '\0');
-    for (int failure = -1; failure < 8; ++failure) {
-      reset();
-      playerPcm.clear(); Host::i2s.writeHook = collectPlayerPcm;
-      AudioCodec codec;
-      Player player;
-      assert(codec.setVolume(40));
-      if (failure == 0) missingFile = true;
-      if (failure == 1) fileReadLimit = 4;
-      if (failure == 2) Host::i2s.installSuccess = false;
-      if (failure == 3) Host::i2s.writeSuccess = false;
-      if (failure == 4) Host::i2s.writeLimit = 0;
-      if (failure == 5) Host::i2s.writeLimit = 3; // Partial DMA writes must not lose bytes.
-      if (failure == 6) Host::i2s.failWriteAfter = 16; // Failure on DSP flush, not source.
-      if (failure == 7) Host::i2s.failWriteAfter = (4 + reference.latencySamples()) * 4;
-      assert(player.play(codec, "/note.wav") == (failure == -1 || failure == 5));
-      assert(wav == original); // Header/source are immutable; only playback gets DSP.
-      if (failure == -1 || failure == 5) {
-        assert(playerPcm == expected && Host::i2s.totalWritten == expected.size());
-        assert(playerDacReg == 0x9A); // 40% remains nominal with bounded-speech playback.
-#if ARDUINO_USB_CDC_ON_BOOT
-        assert(Host::serialOutput.find("[PlaybackSource] kind=wav scope=offered samples=4 ") != std::string::npos);
-        assert(Host::serialOutput.find("[PlaybackProcessed] kind=wav scope=offered samples=84 ") != std::string::npos);
-        assert(Host::serialOutput.find("latency_samples=80 guards=0") != std::string::npos);
-#endif
-      }
-      off(codec);
-    }
-    ++passed;
-  }
-  // Real Player DSP on sustained weak speech and fullscale punches, across reads/retries.
-  {
-    for (uint32_t rate : {8000U, 11025U, 12000U, 16000U, 22050U, 24000U, 32000U, 44100U, 48000U}) {
-      reset(); playerPcm.clear(); Host::i2s.writeHook = collectPlayerPcm;
-      Host::i2s.writeLimit = 127;
-      WavHeader hdr = makeWavHeader(rate, 1, rate * 2);
-      wav.assign(reinterpret_cast<const char *>(&hdr), sizeof(hdr));
-      SpeechLeveler reference; assert(reference.configure(rate));
-      std::string expected;
-      auto append = [&](int16_t value) {
-        expected.append(reinterpret_cast<const char *>(&value), sizeof(value));
-        expected.append(reinterpret_cast<const char *>(&value), sizeof(value));
-      };
-      for (uint32_t i = 0; i < rate; ++i) {
-        const int16_t sample = i == 0 || i + 1 == rate ? INT16_MIN : i == rate - 2 ? INT16_MAX : 1000;
-        wav.append(reinterpret_cast<const char *>(&sample), sizeof(sample));
-        append(reference.process(sample));
-      }
-      int16_t tail = 0;
-      while (reference.flush(tail)) append(tail);
-      expected.append(4096 * 4, '\0');
-      const std::string original = wav;
-      AudioCodec codec; Player player; assert(codec.setVolume(100));
-      assert(player.play(codec, "/speech.wav"));
-      assert(playerPcm == expected && wav == original && reference.hardGuardSamples() == 0);
-      assert(playerDacReg == 0xC2); // 100% bounded speech uses the calibrated +4dB curve.
-      assert(playerPcm.size() == (rate + reference.latencySamples() + 4096) * 4);
-      int16_t middle = 0;
-      std::memcpy(&middle, playerPcm.data() + (rate / 2 + reference.latencySamples()) * 4, 2);
-      assert(middle >= 1900 && middle <= 1996); // Not a test bypass or unchanged PCM.
-      for (size_t i = 0; i < playerPcm.size(); i += 4) {
-        int16_t left = 0, right = 0;
-        std::memcpy(&left, playerPcm.data() + i, 2); std::memcpy(&right, playerPcm.data() + i + 2, 2);
-        assert(left == right && std::abs(int(left)) <= SpeechLeveler::ceilingPcm());
-      }
-      off(codec);
-    }
-    // A generic in-range WAV rate is not automatically a supported codec clock.
-    reset(); playerPcm.clear(); Host::i2s.writeHook = collectPlayerPcm;
-    WavHeader unsupported = makeWavHeader(9999, 1, 2);
-    wav.assign(reinterpret_cast<const char *>(&unsupported), sizeof(unsupported));
-    wav.append(2, '\x12');
-    assert(validWavHeader(unsupported, wav.size()));
-    AudioCodec codec; Player player;
-    assert(!player.play(codec, "/unsupported.wav"));
-    assert(playerPcm.empty() && Host::i2s.installs == 0);
-    off(codec);
     ++passed;
   }
   // Calibrated speech curve: only upper volumes change, with real half-dB quantization.
@@ -854,5 +741,5 @@ int main() {
     ++passed;
   }
 #endif
-  std::cout << "AudioCodec real driver lifecycle/player/tone tests: " << passed << " groups passed OK\n";
+  std::cout << "AudioCodec real driver lifecycle/tone tests: " << passed << " groups passed OK\n";
 }

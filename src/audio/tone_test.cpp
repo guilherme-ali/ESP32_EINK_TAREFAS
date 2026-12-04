@@ -140,7 +140,7 @@ bool runToneTest(AudioCodec &codec, const ToneTestParams &p) {
     }
     if (count && !writeAll(count * 4, false)) return finish(false, "leveler_tail");
   }
-  // One complete ring pushes every queued tone frame out before end(), as Player does.
+  // One complete ring pushes every queued tone frame out before end().
   std::memset(stereo, 0, sizeof(stereo));
   for (uint32_t chunk = 0; chunk < kDmaFrames / kChunkFrames; ++chunk) {
     if (!writeAll(sizeof(stereo), false)) return finish(false, "drain");

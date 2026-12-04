@@ -1,4 +1,4 @@
-"""Focused codec tests: original volume cases plus real ES8311 lifecycle/player."""
+"""Focused codec tests: original volume cases plus real ES8311 lifecycle."""
 from pathlib import Path
 import os
 import shutil
@@ -40,7 +40,7 @@ def main():
             objects.append(obj)
         lifecycle = build / ("lifecycle" + suffix)
         run([cxx, "-std=c++17", *common, "-DAUDIO_CODEC_TEST_HOOKS", "-DARDUINO_USB_CDC_ON_BOOT=1",
-             "src/audio/codec.cpp", "src/audio/tone_test.cpp", "src/audio/player.cpp",
+             "src/audio/codec.cpp", "src/audio/tone_test.cpp",
              HOST / "audio_codec_lifecycle_tests.cpp", *objects,
              "-Wl,--wrap=calloc", "-Wl,--wrap=free", "-o", lifecycle])
         run([lifecycle])

@@ -50,6 +50,4 @@ private:
   void startServerOnce();
   void handleRoot();
   void handleSave();
-  void handleListNotes();
-  void handleGetNote();
 };

@@ -60,26 +60,6 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(port.commands, [(command + "\n").encode()])
         return result
 
-    def test_selftest_requires_explicit_success(self):
-        self.assertEqual(self.run_command("power-selftest 1", b"[PowerTestDone] cases=8 passed=8 failed=0\n[PowerTestResult] success=1\n"), 0)
-
-    def test_preflight_zero_cases_is_not_a_pass(self):
-        self.assertEqual(self.run_command("power-selftest 30", b"[PowerTestDone] cases=0 passed=0 failed=0\n[PowerTestResult] success=0\n"), 2)
-
-    def test_timeout_is_not_a_pass(self):
-        self.assertEqual(self.run_command("power-selftest 1", b""), 2)
-
-    def test_long_selftest_default_budget_is_600_seconds(self):
-        self.assertEqual(self.run_command("power-selftest 30", b"", timeout=None), 2)
-        self.assertGreaterEqual(self.last_elapsed, 600)
-
-    def test_short_selftest_default_budget_is_120_seconds(self):
-        self.assertEqual(self.run_command("power-selftest 1", b"", timeout=None), 2)
-        self.assertGreaterEqual(self.last_elapsed, 120)
-
-    def test_malformed_success_is_not_a_pass(self):
-        self.assertEqual(self.run_command("power-selftest 1", b"[PowerTestResult] success=10\n"), 2)
-
     def test_requested_sleep_can_disconnect_usb(self):
         self.assertEqual(self.run_command("sleep", b"[DiagDone] sleep requested=1\n", True), 0)
 

@@ -235,7 +235,7 @@ bool AudioCodec::initI2s(uint32_t sampleRate) {
   // 8 buffers de 512 frames ~= 341ms de audio a 12kHz de folga - o
   // refresh do e-paper e outras pausas da task de UI (core 1) nao devem
   // mais fazer o DMA estourar (a captura agora roda em task propria no
-  // core 0, ver audio/recorder.cpp).
+  // core 0, ver audio/capture_session.cpp).
   i2sConfig.dma_buf_count = 8;
   i2sConfig.dma_buf_len = 512;
   i2sConfig.use_apll = true; // APLL da menos erro de clock, ES8311 e sensivel a isso

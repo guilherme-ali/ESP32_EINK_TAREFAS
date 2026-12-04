@@ -7,7 +7,7 @@
 // ESP32 instalado e IDF 4.4, sem o driver i2s_std novo). Cobre so o que
 // o projeto precisa: abrir o codec numa taxa de amostragem fixa,
 // ligar/desligar, gravar e tocar PCM 16-bit estereo (o mono da gravacao
-// final e extraido depois, em audio/recorder.cpp, pegando so o canal
+// final e extraido depois, em audio/capture_session.cpp, pegando so o canal
 // esquerdo).
 //
 // Inicia Wire se necessario; nunca encerra o barramento compartilhado com RTC.
