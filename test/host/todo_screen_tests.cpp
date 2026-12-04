@@ -1,0 +1,199 @@
+#include "../../src/ui/todo_screen.h"
+#include "esp_heap_caps.h"
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#define CHECK(value) do { if (!(value)) { std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #value); std::abort(); } } while (0)
+
+uint32_t millis() { return 0; }
+void vTaskDelay(TickType_t) {}
+void *heap_caps_malloc(size_t size, uint32_t) { return std::calloc(size, 1); }
+void heap_caps_free(void *ptr) { std::free(ptr); }
+esp_err_t gpio_config(const gpio_config_t *) { return ESP_OK; }
+esp_err_t gpio_set_level(gpio_num_t, uint32_t) { return ESP_OK; }
+int gpio_get_level(gpio_num_t) { return 0; }
+esp_err_t spi_bus_initialize(spi_host_device_t, const spi_bus_config_t *, int) { return ESP_OK; }
+esp_err_t spi_bus_add_device(spi_host_device_t, const spi_device_interface_config_t *, spi_device_handle_t *d) {
+  *d = reinterpret_cast<spi_device_handle_t>(1);
+  return ESP_OK;
+}
+esp_err_t spi_bus_free(spi_host_device_t) { return ESP_OK; }
+esp_err_t spi_device_polling_transmit(spi_device_handle_t, spi_transaction_t *) { return ESP_OK; }
+
+namespace {
+const EPaperPins pins = {1, 2, 3, 4, 5, 6, 0};
+
+Todo::Cache makeCache(int entries, int doneCount = 0) {
+  Todo::Cache cache;
+  cache.status = Todo::FetchStatus::Ok;
+  for (int i = 0; i < entries; ++i) {
+    Todo::Entry e;
+    e.text = "Trocar lâmpada " + std::to_string(i);
+    e.section = 0;
+    e.done = i >= entries - doneCount;
+    cache.list.entries.push_back(e);
+    if (e.done) ++cache.list.doneTodayCount; else ++cache.list.openCount;
+  }
+  return cache;
+}
+
+ScreenInputs inputs(const Todo::Cache *cache) {
+  ScreenInputs in;
+  in.cache = cache;
+  in.now = RtcDateTime{2026, 12, 4, 14, 5, 0};
+  in.timeValid = true;
+  in.configured = true;
+  in.batteryPercent = 82;
+  in.showClimate = false;
+  in.hasClimate = false;
+  in.tempC = 0;
+  in.humidity = 0;
+  return in;
+}
+
+bool black(EPaperDisplay &epd, int x, int y) { return !(epd.buffer()[y * 25 + x / 8] & (0x80 >> (x % 8))); }
+
+void rows() {
+  Todo::Cache c8 = makeCache(8);
+  TodoView v = buildTodoView(inputs(&c8));
+  CHECK(v.rows.size() == 7);
+  CHECK(v.rows[6].kind == TodoRow::Kind::More && v.rows[6].text == "+2 tarefas");
+  CHECK(v.rows[5].kind == TodoRow::Kind::Open);
+  Todo::Cache c7 = makeCache(7);
+  v = buildTodoView(inputs(&c7));
+  CHECK(v.rows.size() == 7 && v.rows[6].kind == TodoRow::Kind::Open);
+  CHECK(v.emptyText.empty());
+
+  Todo::Cache mixed = makeCache(0);
+  Todo::Entry done; done.text = "Comprar pão"; done.section = 0; done.done = true;
+  Todo::Entry open; open.text = "Revisar relatório"; open.section = 1; open.done = false;
+  mixed.list.entries.push_back(done);
+  mixed.list.entries.push_back(open);
+  v = buildTodoView(inputs(&mixed));
+  CHECK(v.rows.size() == 2 && v.rows[0].kind == TodoRow::Kind::Open && v.rows[0].text == "Revisar relatório");
+  CHECK(v.rows[1].kind == TodoRow::Kind::Done);
+}
+
+bool wellFormed(const std::string &s) {
+  const char *p = s.c_str();
+  while (*p) {
+    unsigned char c = (unsigned char)*p;
+    int n = c < 0x80 ? 0 : (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : -1;
+    if (n < 0) return false;
+    ++p;
+    for (int i = 0; i < n; ++i, ++p)
+      if (((unsigned char)*p & 0xC0) != 0x80) return false;
+  }
+  return true;
+}
+
+void fit() {
+  const char *shortText = "Comprar pão";
+  CHECK(fitText(shortText, FONT_BODY, kTextMaxW) == shortText);
+  std::string longText = "Revisar relatório trimestral com toda a equipe e enviar para aprovação final";
+  std::string r = fitText(longText.c_str(), FONT_BODY, kTextMaxW);
+  CHECK(Canvas::textWidth(r.c_str(), FONT_BODY) <= kTextMaxW);
+  CHECK(r.size() > 3 && r.compare(r.size() - 3, 3, "...") == 0);
+  for (const char *text : {"Café ☕ com Ana e o resto da conversa que passa do limite de largura",
+                           "Café 😀 com Ana e o resto da conversa que passa do limite de largura",
+                           "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"}) {
+    r = fitText(text, FONT_BODY, kTextMaxW);
+    CHECK(wellFormed(r));
+    CHECK(Canvas::textWidth(r.c_str(), FONT_BODY) <= kTextMaxW);
+    CHECK(r.compare(r.size() - 3, 3, "...") == 0);
+  }
+}
+
+void status() {
+  Todo::Cache c = makeCache(1);
+  ScreenInputs in = inputs(&c);
+  c.status = Todo::FetchStatus::Conflict;
+  CHECK(buildTodoView(in).statusText == "conflito");
+  c.status = Todo::FetchStatus::Offline;
+  CHECK(buildTodoView(in).statusText == "offline");
+  c.status = Todo::FetchStatus::Ok;
+  CHECK(buildTodoView(in).statusText == "atualiz. 14:05");
+  in.timeValid = false;
+  TodoView v = buildTodoView(in);
+  CHECK(v.statusText == "--:--" && v.dateText.empty());
+  in = inputs(nullptr);
+  v = buildTodoView(in);
+  CHECK(v.rows.empty() && v.footerRight.empty() && v.emptyText == "Sem lista ainda: BOOT atualiza");
+}
+
+void date() {
+  Todo::Cache c = makeCache(1);
+  ScreenInputs in = inputs(&c);
+  CHECK(buildTodoView(in).dateText == "sex, 4 dez");
+  in.now.day = 5;
+  CHECK(buildTodoView(in).dateText == "sáb, 5 dez");
+}
+
+void footer() {
+  Todo::Cache c = makeCache(5, 1);
+  c.list.openCount = 4;
+  c.list.doneTodayCount = 1;
+  ScreenInputs in = inputs(&c);
+  in.showClimate = true;
+  in.hasClimate = true;
+  in.tempC = 23.46f;
+  in.humidity = 57.6f;
+  TodoView v = buildTodoView(in);
+  CHECK(v.footerLeft == "23,5°C · 58%");
+  CHECK(v.footerRight == "1/5 · 82%");
+  in.batteryPercent = -1;
+  CHECK(buildTodoView(in).footerRight == "1/5");
+  in.hasClimate = false;
+  CHECK(buildTodoView(in).footerLeft.empty());
+}
+
+void empty() {
+  Todo::Cache c = makeCache(0);
+  ScreenInputs in = inputs(&c);
+  CHECK(buildTodoView(in).emptyText == "Nada pendente hoje");
+  c.status = Todo::FetchStatus::Never;
+  CHECK(buildTodoView(in).emptyText == "Sem lista ainda: BOOT atualiza");
+  Todo::Cache full = makeCache(3);
+  in = inputs(&full);
+  in.configured = false;
+  TodoView v = buildTodoView(in);
+  CHECK(v.emptyText == "Configure Wi-Fi e gateway: segure PWR para o menu" && v.rows.empty());
+}
+
+void pixels() {
+  EPaperDisplay epd(200, 200, pins);
+  Canvas canvas(epd);
+  CHECK(epd.init());
+  Todo::Cache c = makeCache(3, 1); // 2 abertas, 1 feita
+  drawTodoScreen(canvas, buildTodoView(inputs(&c)));
+  int doneY = kListTop + 2 * kRowStep, openY = kListTop;
+  CHECK(black(epd, 14, doneY + 8) && black(epd, 30, doneY + 9));
+  CHECK(!black(epd, 14, openY + 8));
+  CHECK(black(epd, 10, 32) && black(epd, 10, 178));
+  bool ink = false;
+  Todo::Cache none = makeCache(0);
+  drawTodoScreen(canvas, buildTodoView(inputs(&none)));
+  ink = false;
+  for (int y = 90; y < 130; ++y) for (int x = 0; x < 200; ++x) ink = ink || black(epd, x, y);
+  CHECK(ink);
+  ScreenInputs unconf = inputs(&none);
+  unconf.configured = false;
+  drawTodoScreen(canvas, buildTodoView(unconf));
+  ink = false;
+  for (int y = 90; y < 130; ++y) for (int x = 0; x < 200; ++x) ink = ink || black(epd, x, y);
+  CHECK(ink);
+}
+} // namespace
+
+int main() {
+  rows();
+  fit();
+  status();
+  date();
+  footer();
+  empty();
+  pixels();
+  std::puts("todo_screen OK");
+}
