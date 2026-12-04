@@ -91,6 +91,56 @@ static const char kToolSchema[] = R"schema({
       }
     },
     {
+      "name": "todo_list",
+      "description": "Lê as tarefas do dia em Tarefas.md: abertas e concluídas hoje, por seção (Casa, Trabalho, Mestrado). Use antes de concluir ou mover se a lista não estiver no contexto."
+    },
+    {
+      "name": "todo_add",
+      "description": "Adiciona tarefas abertas ao fim de uma seção de Tarefas.md. Escolha a seção pelo conteúdo e diga onde colocou. Não duplica tarefas abertas (alreadyOpen).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "section": { "type": "string", "enum": ["Casa", "Trabalho", "Mestrado"], "description": "Seção de destino." },
+          "items": { "type": "array", "items": { "type": "string" }, "description": "1 a 10 tarefas, uma linha cada, até 120 caracteres, sem '- [ ]'." }
+        },
+        "required": ["section", "items"]
+      }
+    },
+    {
+      "name": "todo_done",
+      "description": "Marca tarefas abertas como concluídas hoje. Passe o texto exatamente como está na lista. Informe ao usuário os itens em notFound e ambiguous.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "items": { "type": "string" }, "description": "1 a 10 textos de tarefas abertas." }
+        },
+        "required": ["items"]
+      }
+    },
+    {
+      "name": "todo_move",
+      "description": "Move uma tarefa aberta para outra seção sem alterar o texto. Use para corrigir a seção, inclusive da última tarefa adicionada.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item": { "type": "string", "description": "Texto da tarefa aberta." },
+          "section": { "type": "string", "enum": ["Casa", "Trabalho", "Mestrado"], "description": "Seção de destino." }
+        },
+        "required": ["item", "section"]
+      }
+    },
+    {
+      "name": "shopping_add",
+      "description": "Adiciona itens à lista de compras (Compras.md). Não duplica itens abertos (alreadyOpen).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "items": { "type": "string" }, "description": "1 a 10 itens, uma linha cada, até 120 caracteres." }
+        },
+        "required": ["items"]
+      }
+    },
+    {
       "name": "web_search",
       "description": "Pesquisa real no Google via Gemini, somente quando o provedor gratuito estiver explicitamente configurado. Retorna resposta fundamentada, fontes e metadados; sem grounding retorna erro, nunca conhecimento como pesquisa.",
       "parameters": {

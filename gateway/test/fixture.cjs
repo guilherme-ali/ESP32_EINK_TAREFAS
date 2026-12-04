@@ -2,9 +2,11 @@
 // Simula os serviços GAS e o protocolo HTTP, não o núcleo: SHA, ledger e reconciliação
 // dos testes passam pelos mesmos adaptadores usados em produção.
 const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
 const core = require('../src/core.js');
 const apps = require('../src/apps-script.js');
 const webSearch = require('../src/web-search.js');
+const todo = require('../src/todo.js');
 const schema = require('../tool-schema.json');
 const clone = x => JSON.parse(JSON.stringify(x));
 
@@ -16,6 +18,7 @@ function fixture(initial = {}, overrides = {}) {
   const calls = [];
   let sequence = 0, held = false;
   const faults = {};
+  let nowIso = '2026-12-04T15:00:00Z';
   function setFile(path, content, mode = '100644') {
     const sha = crypto.createHash('sha1').update(content).digest('hex');
     blobs.set(sha, content);
@@ -101,9 +104,11 @@ function fixture(initial = {}, overrides = {}) {
     throw new Error('Rota não simulada: ' + url);
   }
   const env = {
+    now: () => Date.parse(nowIso),
     PropertiesService: { getScriptProperties: () => ({
       getProperty: key => properties.has(key) ? properties.get(key) : null,
       getProperties: () => Object.fromEntries(properties),
+      deleteProperty: key => { properties.delete(key); },
       setProperty(key, value) {
         const state = JSON.parse(value);
         if (faults.ledgerBase && state.base) throw new Error('Persistência antes de mutação indisponível');
@@ -124,14 +129,18 @@ function fixture(initial = {}, overrides = {}) {
       computeDigest: (algorithm, value) => [...crypto.createHash(algorithm).update(value).digest()],
       base64Encode: value => Buffer.from(value).toString('base64'),
       base64Decode: value => [...Buffer.from(value, 'base64')],
+      formatDate: (date, zone, pattern) => {
+        assert.equal(pattern, 'yyyy-MM-dd');
+        return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+      },
       newBlob: value => ({ getDataAsString: () => Buffer.from(value).toString('utf8') })
     }
   };
   function envelope(tool, args, id = 'pedido-1') {
     return { version: 1, token: properties.get('GATEWAY_TOKEN'), id, tool, args };
   }
-  function raw(body, mime = 'application/json') { return apps.create(env, core, schema, webSearch).handle(body, mime); }
-  return { env, properties, files, events, commits, calls, faults, cache, setFile, commit, envelope, raw,
+  function raw(body, mime = 'application/json') { return apps.create(env, core, schema, webSearch, todo).handle(body, mime); }
+  return { env, properties, files, events, commits, calls, faults, cache, setFile, commit, envelope, raw, setNow: iso => { nowIso = iso; },
     post: (tool, args, id) => raw(JSON.stringify(envelope(tool, args, id))),
     locked: () => held };
 }

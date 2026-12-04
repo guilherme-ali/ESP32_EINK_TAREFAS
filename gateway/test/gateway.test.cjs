@@ -357,9 +357,10 @@ test('erros externos não ecoam respostas, tokens nem mensagens de exceção', (
   assert.ok(!JSON.stringify(response).includes('nao-ecoar'));
 });
 
-test('web_search é a oitava declaração Gemini e permanece desabilitada sem configuração', () => {
-  assert.equal(schema.functionDeclarations.length, 8);
-  assert.equal(schema.functionDeclarations[7].name, 'web_search');
+test('web_search é a última de 13 declarações e permanece desabilitada sem configuração', () => {
+  assert.equal(schema.functionDeclarations.length, 13);
+  assert.equal(schema.functionDeclarations[12].name, 'web_search');
+  assert.equal(schema.functionDeclarations.find(d => d.name === 'todo_list').parameters, undefined);
   code(fixture().post('web_search', { query: 'notícias' }), 'TOOL_DISABLED');
 });
 

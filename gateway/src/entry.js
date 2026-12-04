@@ -9,7 +9,7 @@ function doGet() {
 function doPost(e) {
   try {
     const app = GatewayAppsScript.create({ PropertiesService, Utilities, UrlFetchApp,
-      ScriptApp, CacheService, LockService }, GatewayCore, GatewaySchema, GatewayWebSearch);
+      ScriptApp, CacheService, LockService }, GatewayCore, GatewaySchema, GatewayWebSearch, GatewayTodo);
     const post = e && e.postData;
     if (e && (e.contentLength > GatewayCore.LIMITS.body || (post && post.length > GatewayCore.LIMITS.body))) {
       return gatewayJson_({ version: 1, id: null, ok: false, error: {

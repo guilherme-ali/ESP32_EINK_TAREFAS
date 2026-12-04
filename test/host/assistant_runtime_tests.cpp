@@ -113,7 +113,7 @@ static void failuresAndTimeouts() {
 static void toolsAndCancellation() {
   ++cases;
   const std::string call = "{\"toolCall\":{\"functionCalls\":[{\"id\":\"original:id/42\",\"name\":\"vault_append\",\"args\":{\"path\":\"a.md\",\"text\":\"literal\"}}]}}";
-  for (unsigned mode = 0; mode < 7; ++mode) {
+  for (unsigned mode = 0; mode < 8; ++mode) {
     reset(); Settings s; configureGateway(s); AudioCodec codec; AssistantJob job;
     afterToolResponse = afterEnd; afterEnd = call;
     if (mode == 1) afterEnd += std::string(1, '\x1e') + "{\"toolCallCancellation\":{\"ids\":[\"original:id/42\"]}}";
@@ -122,6 +122,7 @@ static void toolsAndCancellation() {
     if (mode == 4) afterEnd += std::string(1, '\x1e') + call;
     if (mode == 5) afterEnd = "{\"toolCall\":{\"functionCalls\":[{\"id\":\"original:id/42\",\"name\":\"unavailable_tool\",\"args\":{\"query\":\"hoje\"}}]}}";
     if (mode == 6) gatewayLoseFirst = true;
+    if (mode == 7) afterEnd = "{\"toolCall\":{\"functionCalls\":[{\"id\":\"sem-args\",\"name\":\"todo_list\"}]}}";
     CHECK(job.start(s, codec, connectCallback)); CHECK(wait([] { return captureReads >= 4; })); job.release();
     if (mode == 3) {
       CHECK(wait([] { std::lock_guard<std::mutex> lock(mutex); return hosts.size() >= 2; }));
@@ -132,7 +133,9 @@ static void toolsAndCancellation() {
     CHECK(snap.state == AssistantJob::State::Done);
     unsigned posts = 0, responses = 0;
     for (const auto &request : requests) if (request.compare(0, 5, "POST ") == 0) ++posts;
-    CHECK(posts == (mode == 6 ? 2U : mode == 0 || mode == 4 ? 1U : 0U));
+    CHECK(posts == (mode == 6 ? 2U : mode == 0 || mode == 4 || mode == 7 ? 1U : 0U));
+    if (mode == 7) for (const auto &request : requests) if (request.compare(0, 5, "POST ") == 0)
+      CHECK(request.find("\"tool\":\"todo_list\",\"args\":{}") != std::string::npos);
     if (mode == 6) {
       std::vector<std::string> mutations;
       for (const auto &request : requests) if (request.compare(0, 5, "POST ") == 0) mutations.push_back(request);
@@ -143,8 +146,8 @@ static void toolsAndCancellation() {
       const cJSON *response = field(json.get(), "toolResponse"); if (!response) continue;
       ++responses;
       const cJSON *entry = cJSON_GetArrayItem(field(response, "functionResponses"), 0);
-      CHECK(!strcmp(stringField(entry, "id"), "original:id/42"));
-      CHECK(trueField(field(entry, "response"), "ok") == (mode == 0 || mode == 4 || mode == 6));
+      CHECK(!strcmp(stringField(entry, "id"), mode == 7 ? "sem-args" : "original:id/42"));
+      CHECK(trueField(field(entry, "response"), "ok") == (mode == 0 || mode == 4 || mode == 6 || mode == 7));
       if (mode == 5) CHECK(!strcmp(stringField(field(field(entry, "response"), "error"), "code"), "UNKNOWN_TOOL"));
     }
     CHECK(responses == 1); ack(job);

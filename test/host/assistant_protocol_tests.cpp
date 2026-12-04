@@ -141,7 +141,9 @@ static void jsonTests() {
   const std::string safe = redact("secret-API " + token + " wss://host/?key=secret-API", "secret-API", token);
   CHECK(safe.find(token) == std::string::npos && safe.find("secret-API") == std::string::npos && safe.find("wss://") == std::string::npos);
   CHECK(redact("Authorization: Bearer unknown-secret fim", "", "").find("unknown-secret") == std::string::npos);
-  auto schema = json(kToolSchema); CHECK(cJSON_GetArraySize(field(schema.get(), "functionDeclarations")) == 8);
+  for (const char *t : {"todo_list", "todo_add", "todo_done", "todo_move", "shopping_add"})
+    CHECK(!gatewayRequest(token, id, t, "{}").empty());
+  auto schema = json(kToolSchema); CHECK(cJSON_GetArraySize(field(schema.get(), "functionDeclarations")) == 13);
 }
 static void redirectTests() {
   std::string path;

@@ -190,7 +190,7 @@ var GatewayCore = (function () {
     return out;
   }
   function create(deps) {
-    const { config: c, schema, hash, ledger, lock, github, calendar, webSearch } = deps;
+    const { config: c, schema, hash, ledger, lock, github, calendar, webSearch, todo, clock } = deps;
     const definitions = schema.functionDeclarations;
     function configure() {
       if (typeof c.GATEWAY_TOKEN !== 'string' || c.GATEWAY_TOKEN.length < 32 || c.GATEWAY_TOKEN.length > 1024) {
@@ -218,14 +218,28 @@ var GatewayCore = (function () {
       }
       const def = definitions.find(d => d.name === req.tool);
       if (!def) fail(req.tool === 'web_search' ? 'TOOL_DISABLED' : 'UNKNOWN_TOOL', 'Ferramenta indisponível.');
-      const p = def.parameters;
+      const p = def.parameters || { properties: {}, required: [] };
       exactKeys(req.args, Object.keys(p.properties), p.required);
       if (bytes(JSON.stringify(req.args)) > LIMITS.args) fail('INVALID_ARGS', 'Argumentos acima do limite.');
       for (const k of Object.keys(req.args)) {
-        if (p.properties[k].type === 'string') text(req.args[k], LIMITS.text, false);
-        else if (!Number.isSafeInteger(req.args[k])) fail('INVALID_ARGS', 'Esperado número inteiro.');
+        const type = p.properties[k].type;
+        if (type === 'string') text(req.args[k], LIMITS.text, false);
+        else if (type === 'array') {
+          const list = req.args[k];
+          if (!Array.isArray(list) || list.length < 1 || list.length > 10 || list.some(x => todo.cleanItem(x) === null)) {
+            fail('INVALID_ARGS', 'Informe de 1 a 10 itens de uma linha, até 120 caracteres.');
+          }
+        } else if (!Number.isSafeInteger(req.args[k])) fail('INVALID_ARGS', 'Esperado número inteiro.');
       }
       const a = req.args;
+      if (a.section !== undefined && !todo.SECTIONS.includes(a.section)) fail('INVALID_ARGS', 'Seção inválida.');
+      if (req.tool === 'todo_move' && todo.cleanItem(a.item) === null) {
+        fail('INVALID_ARGS', 'Tarefa deve ter uma linha de até 120 caracteres.');
+      }
+      if (['vault_create', 'vault_append', 'vault_replace'].includes(req.tool) &&
+          ['tarefas.md', 'compras.md'].includes(a.path.toLowerCase())) {
+        fail('USE_TODO_TOOLS', 'Tarefas.md e Compras.md só podem ser alteradas pelas ferramentas de tarefas.');
+      }
       if (a.path !== undefined) safePath(a.path, c.VAULT_PREFIX || '');
       for (const k of ['query', 'title', 'heading']) if (a[k] !== undefined) text(a[k], 256, true);
       for (const k of ['text', 'oldText']) if (a[k] !== undefined) text(a[k], LIMITS.text, true);
@@ -362,6 +376,10 @@ var GatewayCore = (function () {
         return webSearch.search(req.args.query);
       }
       if (['vault_create', 'vault_append', 'vault_replace', 'calendar_create'].includes(req.tool)) return mutate(req);
+      if (req.tool === 'todo_list') return todoList();
+      if (['todo_add', 'todo_done', 'todo_move', 'shopping_add'].includes(req.tool)) {
+        fail('TOOL_DISABLED', 'Ferramenta de tarefas ainda não disponível.');
+      }
       if (req.tool === 'vault_search') return search(req.args);
       if (req.tool === 'vault_read') {
         const note = github.read(req.args.path);
@@ -370,6 +388,12 @@ var GatewayCore = (function () {
         return { path: req.args.path, sha: note.sha, content: note.content };
       }
       return calendar.list(req.args.timeMin, req.args.timeMax, 50);
+    }
+    function todoList() {
+      const content = github.read(todo.PATHS.tasks, undefined, '');
+      if (content === null) fail('NOT_FOUND', 'Tarefas.md não encontrado.');
+      if (todo.conflicted(content.content)) fail('FILE_CONFLICTED', 'Tarefas.md tem marcadores de conflito; resolva manualmente.');
+      return todo.list(content.content, clock.today());
     }
     function handle(raw, mime) {
       let id = null;

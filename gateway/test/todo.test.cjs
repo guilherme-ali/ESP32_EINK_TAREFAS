@@ -104,3 +104,7 @@ test('clearBought remove só [x]/[X]', () => {
   assert.deepEqual(todo.clearBought('# Compras\n- [x] Pão\n- [ ] Leite\n- [X] Café\n'),
     { content: '# Compras\n- [ ] Leite\n', removed: 2 });
 });
+
+test('cleanItem rejeita entrada que é só o marcador', () => {
+  for (const raw of ['- [ ]', '  - [ ]  ', '- [ ] ']) assert.equal(todo.cleanItem(raw), null);
+});

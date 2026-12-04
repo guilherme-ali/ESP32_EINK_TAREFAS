@@ -25,7 +25,7 @@ var GatewayTodo = (function () {
 
   function cleanItem(raw) {
     if (typeof raw !== 'string' || /[\r\n]/.test(raw)) return null;
-    const s = raw.trim().replace(/^- \[ \] /, '').trim();
+    const s = raw.trim().replace(/^- \[ \](?: |$)/, '').trim();
     return s && Array.from(s).length <= 120 ? s : null;
   }
 

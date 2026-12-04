@@ -194,7 +194,7 @@ struct AssistantJob::Impl {
       if (id.empty() || id.size() > 256 || name.empty() || name.size() > 64) {
         fail("Chamada de ferramenta Gemini inválida."); return false;
       }
-      std::string arguments = cJSON_IsObject(args) ? printJson(args) : "{}";
+      std::string arguments = cJSON_IsObject(args) ? printJson(args) : "{}"; // args ausente vale {} (ex.: todo_list).
       const bool oversizedArgs = arguments.empty() || arguments.size() > kGatewayLimit;
       if (oversizedArgs) arguments.clear(); // Do not retain 256-KiB rejected args per call.
       bool duplicate = false;
@@ -208,7 +208,7 @@ struct AssistantJob::Impl {
       entry.cancelled = std::find(cancelledIds.begin(), cancelledIds.end(), id) != cancelledIds.end();
       entry.gatewayId = Assistant::gatewayId(nonce, static_cast<unsigned>(calls.size()));
       if (oversizedArgs) entry.result = toolError("INVALID_ARGS", "Argumentos acima do limite de 32 KiB.");
-      else if (!cJSON_IsObject(args)) entry.result = toolError("INVALID_ARGS", "Argumentos da ferramenta devem ser um objeto JSON.");
+      else if (args && !cJSON_IsObject(args)) entry.result = toolError("INVALID_ARGS", "Argumentos da ferramenta devem ser um objeto JSON.");
       else if (!knownTool(name)) entry.result = toolError(name == "web_search" ? "TOOL_DISABLED" : "UNKNOWN_TOOL",
         name == "web_search" ? "Consulta web não está habilitada." : "Ferramenta não disponível.");
       else if (!tools) entry.result = toolError("GATEWAY_CONFIG", "Gateway não configurado.");

@@ -1,7 +1,7 @@
 /* Adaptadores de produção. Nenhuma chamada de rede acontece ao carregar o arquivo. */
 var GatewayAppsScript = (function () {
   'use strict';
-  function create(env, core, schema, searchModule) {
+  function create(env, core, schema, searchModule, todoModule) {
     const ErrorType = core.GatewayError;
     const fail = (code, message, retryable) => { throw new ErrorType(code, message, retryable); };
     const properties = env.PropertiesService.getScriptProperties();
@@ -17,6 +17,9 @@ var GatewayAppsScript = (function () {
     const ghRoot = 'https://api.github.com/repos/' + encode(config.GITHUB_OWNER) + '/' + encode(config.GITHUB_REPO);
     const calRoot = 'https://www.googleapis.com/calendar/v3/calendars/' + encode(config.CALENDAR_ID) + '/events';
     let requests = 0;
+    const now = () => env.now ? env.now() : Date.now();
+    const clock = { now,
+      today: () => env.Utilities.formatDate(new Date(now()), config.TIME_ZONE, 'yyyy-MM-dd') };
     const started = Date.now();
     function request(provider, path, method, payload, allowed, cap) {
       if (Date.now() - started > 240000) fail('REQUEST_BUDGET', 'Orçamento de quatro minutos esgotado; repita com o mesmo id.', true);
@@ -58,8 +61,9 @@ var GatewayAppsScript = (function () {
       }
       return trees.get(sha);
     }
-    function locate(path) {
-      core.safePath(path, config.VAULT_PREFIX);
+    // scope undefined usa VAULT_PREFIX; '' é a raiz do repositório.
+    function locate(path, scope) {
+      core.safePath(path, scope === undefined ? config.VAULT_PREFIX : scope);
       let sha = snapshot().commit.tree.sha;
       const parts = path.split('/');
       for (let i = 0; i < parts.length; i++) {
@@ -81,8 +85,8 @@ var GatewayAppsScript = (function () {
     const indexKey = 'gw-index:' + hash(ghRoot + ':' + config.GITHUB_BRANCH + ':' + config.VAULT_PREFIX);
     const github = {
       head() { return snapshot().sha; },
-      read(path, remaining) {
-        const entry = locate(path);
+      read(path, remaining, scope) {
+        const entry = locate(path, scope);
         if (!entry) return null;
         const max = remaining === undefined ? core.LIMITS.file : Math.min(remaining, core.LIMITS.file);
         if (!Number.isSafeInteger(entry.size) || entry.size > max) {
@@ -100,8 +104,8 @@ var GatewayAppsScript = (function () {
         if (core.bytes(content) > max) fail('REMOTE_TOO_LARGE', 'Arquivo excedeu o orçamento.');
         return { sha: entry.sha, content };
       },
-      write(path, content, sha, message) {
-        core.safePath(path, config.VAULT_PREFIX);
+      write(path, content, sha, message, scope) {
+        core.safePath(path, scope === undefined ? config.VAULT_PREFIX : scope);
         const payload = { message, content: env.Utilities.base64Encode(content, env.Utilities.Charset.UTF_8),
           branch: config.GITHUB_BRANCH };
         if (sha !== null) payload.sha = sha;
@@ -213,7 +217,7 @@ var GatewayAppsScript = (function () {
       }
     };
     const webSearch = searchModule ? searchModule.create(env, core, config) : null;
-    return core.create({ config, schema, hash, github, calendar, ledger, lock, webSearch });
+    return core.create({ config, schema, hash, github, calendar, ledger, lock, webSearch, todo: todoModule, clock });
   }
   return { create };
 })();

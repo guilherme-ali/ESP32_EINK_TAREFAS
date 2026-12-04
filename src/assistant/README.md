@@ -150,7 +150,7 @@ a validação TLS pertence ao app PhoneRelay, conforme contrato do coordenador.
 
 ## Gateway, idempotência e cancelamento
 
-`tool_schema.h` contém a cópia semântica literal das sete declarações de
+`tool_schema.h` contém a cópia semântica literal das treze declarações de
 `gateway/tool-schema.json`. `assistant_schema_test.py` compara os objetos JSON
 inteiros, não apenas nomes. Ao alterar o gateway, atualizar esse literal e rodar
 o teste. Para 3.8 Live, só a cópia usada no setup recebe `behavior: BLOCKING`,

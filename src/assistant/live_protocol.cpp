@@ -185,7 +185,8 @@ std::string toolError(const char *code, const char *message, bool uncertain) {
 }
 bool knownTool(const std::string &s) {
   return s == "vault_search" || s == "vault_read" || s == "vault_create" || s == "vault_append" ||
-    s == "vault_replace" || s == "calendar_list" || s == "calendar_create" || s == "web_search";
+    s == "vault_replace" || s == "calendar_list" || s == "calendar_create" || s == "web_search" ||
+    s == "todo_list" || s == "todo_add" || s == "todo_done" || s == "todo_move" || s == "shopping_add";
 }
 std::string gatewayId(uint64_t nonce, unsigned index) {
   char id[64]; snprintf(id, sizeof(id), "a%08lx%08lx_%u", static_cast<unsigned long>(nonce >> 32),
