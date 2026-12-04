@@ -9,6 +9,7 @@ function code(response, expected) {
   assert.equal(response.error.code, expected, JSON.stringify(response));
 }
 function puts(f) { return f.calls.filter(c => c.options.method === 'put'); }
+function ledgerKeys(f) { return [...f.properties.keys()].filter(k => k.startsWith('gw-ledger:')); }
 function ok(response) { assert.equal(response.ok, true, JSON.stringify(response)); return response.result; }
 
 test('todo_list lê Tarefas.md na raiz mesmo com VAULT_PREFIX', () => {
@@ -127,22 +128,22 @@ test('seção ausente e título duplicado viram códigos de cliente, sem PUT e s
   const m = g.post('todo_move', { item: 'A', section: 'Casa' });
   code(m, 'HEADING_NOT_UNIQUE'); assert.equal(m.error.retryable, false);
   assert.equal(puts(f).length + puts(g).length, 0);
-  // Replay com o mesmo id repete o erro e nada é gravado; ledger segue pendente (sem resultado).
+  // Falha determinística não deixa entrada; o replay revalida, falha igual e nada é gravado.
+  assert.equal(ledgerKeys(f).length, 0);
   code(f.post('todo_add', { section: 'Trabalho', items: ['B'] }), 'SECTION_NOT_FOUND');
-  const [, raw] = [...f.properties].find(([k]) => k.startsWith('gw-ledger:'));
-  assert.equal(JSON.parse(raw).status, 'pending'); assert.equal(puts(f).length, 0);
+  assert.equal(ledgerKeys(f).length, 0); assert.equal(puts(f).length, 0);
 });
 
 test('manutenção arquiva, limpa compras e é idempotente', () => {
   const f = fixture({ 'Tarefas.md': '## Casa\n- [x] Varrer\n- [x] Regar ✅ 2026-12-05\n- [ ] Pintar ✅ 2026-11-30\n',
     'Compras.md': '# Compras\n- [x] Pão\n- [ ] Leite\n' });
   f.setNow('2026-12-05T06:00:00Z'); // 03:00 em America/Sao_Paulo
-  assert.deepEqual(f.app().maintain(), { archived: 1, reopenedCleaned: 1, shoppingRemoved: 1, ledgerPruned: 0 });
+  assert.deepEqual(f.app().maintain(), { archived: 1, reopenedCleaned: 1, shoppingRemoved: 1, ledgerPruned: 0, ledgerSize: 0 });
   assert.equal(f.files.get('Tarefas.md').content, '## Casa\n- [x] Regar ✅ 2026-12-05\n- [ ] Pintar\n');
   assert.ok(f.files.get('90_Arquivo/Tarefas concluídas.md').content.includes('## 2026-12\n- [x] Varrer ✅ 2026-12-04\n'));
   assert.equal(f.files.get('Compras.md').content, '# Compras\n- [ ] Leite\n');
   const before = puts(f).length;
-  assert.deepEqual(f.app().maintain(), { archived: 0, reopenedCleaned: 0, shoppingRemoved: 0, ledgerPruned: 0 });
+  assert.deepEqual(f.app().maintain(), { archived: 0, reopenedCleaned: 0, shoppingRemoved: 0, ledgerPruned: 0, ledgerSize: 0 });
   assert.equal(puts(f).length, before);
 });
 test('manutenção recusa conflito em qualquer dos dois arquivos sem escrever', () => {
@@ -194,7 +195,7 @@ test('manutenção sem Tarefas.md ainda limpa Compras.md e poda o ledger', () =>
   const f = fixture({ 'Compras.md': '# Compras\n- [x] Pão\n- [ ] Leite\n' }); const h = 'a'.repeat(64);
   const now = Date.parse('2026-12-05T06:00:00Z'); f.setNow('2026-12-05T06:00:00Z');
   f.properties.set('gw-ledger:velho', JSON.stringify({ hash: h, target: h, status: 'done', result: {}, at: now - 15 * 86400000 }));
-  assert.deepEqual(f.app().maintain(), { archived: 0, reopenedCleaned: 0, shoppingRemoved: 1, ledgerPruned: 1 });
+  assert.deepEqual(f.app().maintain(), { archived: 0, reopenedCleaned: 0, shoppingRemoved: 1, ledgerPruned: 1, ledgerSize: 0 });
   assert.equal(f.files.get('Compras.md').content, '# Compras\n- [ ] Leite\n');
   assert.equal(f.properties.has('gw-ledger:velho'), false);
 });
@@ -207,4 +208,55 @@ test('manutenção com conflito não escreve arquivos mas ainda poda o ledger', 
   assert.equal(puts(f).length, 0);
   assert.equal(f.properties.has('gw-ledger:velho'), false);
   assert.ok(f.properties.has('gw-ledger:pendente'));
+});
+
+test('falhas determinísticas não vazam entradas pending no ledger', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n<<<<<<< HEAD\n' });
+  for (let i = 0; i < 5; i++) code(f.post('todo_add', { section: 'Casa', items: ['B'] }, 'c' + i), 'FILE_CONFLICTED');
+  assert.equal(ledgerKeys(f).length, 0);
+  const g = fixture({ 'n.md': 'x' });
+  code(g.post('vault_create', { path: 'n.md', content: 'y' }, 'k1'), 'ALREADY_EXISTS');
+  assert.equal(ledgerKeys(g).length, 0);
+  // Replay do mesmo id revalida, falha igual e nada é gravado.
+  code(g.post('vault_create', { path: 'n.md', content: 'y' }, 'k1'), 'ALREADY_EXISTS');
+  assert.equal(ledgerKeys(g).length, 0); assert.equal(puts(g).length, 0);
+  const h = fixture({});
+  code(h.post('todo_add', { section: 'Casa', items: ['B'] }, 'n1'), 'NOT_FOUND');
+  assert.equal(ledgerKeys(h).length, 0);
+});
+test('falha incerta mantém a entrada pending; id existente nunca é removido', () => {
+  const f = fixture({ 'n.md': 'a\n' });
+  f.faults.fetch = () => { throw new Error('rede'); };
+  code(f.post('vault_append', { path: 'n.md', text: 'b' }, 'u1'), 'REMOTE_UNCERTAIN');
+  const keys = ledgerKeys(f); assert.equal(keys.length, 1);
+  assert.equal(JSON.parse(f.properties.get(keys[0])).status, 'pending');
+  // Pending criado por chamada anterior que agora falha de modo determinístico segue pendente.
+  const g = fixture({ 'n.md': 'a\n' });
+  g.faults.fetch = () => { throw new Error('rede'); };
+  code(g.post('vault_create', { path: 'm.md', content: 'b' }, 'u2'), 'REMOTE_UNCERTAIN');
+  g.faults.fetch = null; g.setFile('m.md', 'ja existe'); g.commit();
+  code(g.post('vault_create', { path: 'm.md', content: 'b' }, 'u2'), 'ALREADY_EXISTS');
+  assert.equal(ledgerKeys(g).length, 1);
+});
+test('falha na etapa do arquivo morto não impede a limpeza de Compras.md', () => {
+  const f = fixture({ 'Tarefas.md': '## Casa\n- [x] Varrer\n', 'Compras.md': '# Compras\n- [x] Pão\n- [ ] Leite\n',
+    '90_Arquivo/Tarefas concluídas.md': 'x'.repeat(131073) });
+  f.setNow('2026-12-05T06:00:00Z');
+  assert.throws(() => f.app().maintain(), { code: 'FILE_TOO_LARGE' });
+  assert.equal(f.files.get('Compras.md').content, '# Compras\n- [ ] Leite\n');
+  assert.ok(f.files.get('Tarefas.md').content.includes('Varrer'));
+  const g = fixture({ 'Tarefas.md': '## Casa\n- [x] Varrer\n', 'Compras.md': '# Compras\n- [x] Pão\n' });
+  g.setNow('2026-12-05T06:00:00Z');
+  g.faults.beforePut = () => { g.setFile('90_Arquivo/Tarefas concluídas.md', '# T\n' + g.calls.length); g.commit(); };
+  assert.throws(() => g.app().maintain(), { code: 'SHA_CONFLICT' });
+  assert.equal(g.files.get('Compras.md').content, '# Compras\n');
+});
+test('manutenção espera o lock por 30 s; requisições seguem com 5 s', () => {
+  const f = fixture({ 'Tarefas.md': BASE });
+  ok(f.post('todo_add', { section: 'Casa', items: ['Z'] }));
+  assert.deepEqual(f.lockWaits, [5000]);
+  f.lockWaits.length = 0; f.app().maintain();
+  assert.deepEqual(f.lockWaits, [30000]);
+  f.faults.busy = true;
+  assert.throws(() => f.app().maintain(), { code: 'BUSY' });
 });

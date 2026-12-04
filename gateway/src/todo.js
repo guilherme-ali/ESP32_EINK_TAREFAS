@@ -16,10 +16,11 @@ var GatewayTodo = (function () {
     }
   }
 
-  function conflicted(content) { return /^(<<<<<<<|=======|>>>>>>>)/m.test(content); }
+  // Marcadores com exatamente 7 caracteres; '========' (Setext) não é conflito.
+  function conflicted(content) { return /^(?:<{7}|={7}|>{7})(?:[ \t\r]|$)/m.test(content); }
 
   function normalize(text) {
-    return String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
       .replace(/\s+/g, ' ').trim();
   }
 

@@ -25,6 +25,8 @@ test('list: seção ausente vira lista vazia no fim, em ordem canônica', () => 
 test('conflicted só reconhece marcadores no início da linha', () => {
   for (const s of ['## Casa\n<<<<<<< HEAD\n', '=======\n', 'a\n>>>>>>> outro\n']) assert.equal(todo.conflicted(s), true);
   assert.equal(todo.conflicted('- [ ] a <<<<<<< b\n'), false);
+  for (const s of ['<<<<<<<', 'a\n=======\r\n', '>>>>>>> ']) assert.equal(todo.conflicted(s), true);
+  for (const s of ['========\n', 'Título\n========\n', '<<<<<<<<\n', '>>>>>>>>x\n', '=======x\n']) assert.equal(todo.conflicted(s), false);
 });
 test('cleanItem rejeita caracteres de controle e separadores de linha Unicode', () => {
   for (const raw of ['a\tb', 'a\rb', 'a\0b', 'a\x1fb', 'a\u2028b', 'a\u2029b']) assert.equal(todo.cleanItem(raw), null);

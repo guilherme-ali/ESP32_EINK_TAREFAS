@@ -374,6 +374,17 @@ test('bundle V8 executa doPost sem require e GET ignora tokens/query e propertie
   vm.createContext(context); vm.runInContext(source, context);
   const post = context.doPost({ postData: { type: 'application/json', contents: JSON.stringify(f.envelope('vault_read', { path: 'n.md' })) } });
   assert.equal(ok(JSON.parse(post.text)).content, '[[Nota]]');
+  const base = '## Casa\n- [ ] Trocar lâmpada\n- [x] Varrer\n';
+  f.setFile('Tarefas.md', base); f.setFile('Compras.md', '# Compras\n- [x] Pão\n'); f.commit();
+  const call = (tool, args, id) => JSON.parse(context.doPost({ postData: { type: 'application/json',
+    contents: JSON.stringify(f.envelope(tool, args, id)) } }).text);
+  assert.deepEqual(ok(call('todo_list', {}, 'b1')).sections[0].open, ['Trocar lâmpada']);
+  assert.deepEqual(ok(call('todo_add', { section: 'Casa', items: ['Nova'] }, 'b2')).added, ['Nova']);
+  assert.ok(f.files.get('Tarefas.md').content.includes('- [ ] Nova'));
+  f.setNow('2026-12-05T06:00:00Z'); context.console = { log() {} };
+  context.dailyMaintenance();
+  assert.equal(f.files.get('Compras.md').content, '# Compras\n');
+  assert.ok(f.files.get('90_Arquivo/Tarefas concluídas.md').content.includes('Varrer'));
   context.PropertiesService = { getScriptProperties() { throw new Error('GET não deve ler secrets'); } };
   assert.deepEqual(JSON.parse(context.doGet({ parameter: { token: 'qualquer' } }).text), { version: 1, status: 'ok' });
 });

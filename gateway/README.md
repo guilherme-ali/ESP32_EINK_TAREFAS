@@ -91,10 +91,14 @@ login, habilitação de API ou acesso a contas durante build/lint/testes.
 | `CALENDAR_ID` | `primary` | Calendário do proprietário ou ID explicitamente configurado. |
 | `TIME_ZONE` | Sim | Fuso IANA válido, por exemplo `America/Sao_Paulo`; validado na configuração. |
 
-`TIME_ZONE` documenta o fuso do ambiente; não converte datas nem supre o argumento
-`timeZone`, obrigatório em `calendar_create`. Alinhe também `timeZone` do manifesto
-ao seu ambiente. IDs do ledger usam o prefixo reservado `gw-ledger:` em Script
-Properties; não altere essas entradas manualmente durante operação normal.
+`TIME_ZONE` define o que é "hoje" para as ferramentas de tarefas e a manutenção, e o
+fuso do gatilho diário; não supre o argumento `timeZone`, obrigatório em
+`calendar_create`. Alinhe também `timeZone` do manifesto ao seu ambiente. IDs do
+ledger usam o prefixo reservado `gw-ledger:` em Script Properties. Falhas
+determinísticas (nada foi gravado, como `FILE_CONFLICTED`, `NOT_FOUND`,
+`SECTION_NOT_FOUND`, `HEADING_NOT_UNIQUE`, `ALREADY_EXISTS` e `REPLACE_NOT_UNIQUE`) não
+deixam entrada; entradas de resultado incerto ficam `pending` até um retry com o mesmo
+id resolvê-las. Não edite essas entradas manualmente.
 
 Uma forma local de gerar 32 bytes aleatórios, sem salvar arquivo:
 
@@ -206,8 +210,9 @@ retentável).
 
 ### Manutenção diária
 
-`installTriggers()` (executar uma vez no editor; idempotente) instala um gatilho diário às
-03:00 no `TIME_ZONE` para `dailyMaintenance()`, que:
+`installTriggers()` (executar uma vez no editor; idempotente) instala um gatilho diário
+(`atHour(3)` no `TIME_ZONE`: o Apps Script o executa em algum momento entre 03:00 e
+04:00) para `dailyMaintenance()`, que:
 
 - arquiva as tarefas concluídas antes de hoje em `90_Arquivo/Tarefas concluídas.md`, sob
   `## AAAA-MM` (`- [x]` sem data entram com a data de ontem). O arquivo morto é gravado
@@ -217,7 +222,10 @@ retentável).
 - poda o ledger (ver "Fronteiras reais da garantia").
 
 Arquivos ausentes são ignorados. Um conflito bloqueia toda gravação de arquivo
-(`FILE_CONFLICTED`), mas a poda do ledger ainda roda. O commit tem a mensagem
+(`FILE_CONFLICTED`), mas a poda do ledger ainda roda. O arquivamento e a limpeza de
+`Compras.md` são etapas independentes: se uma falha, a outra ainda roda e o primeiro erro é
+relançado no fim. A manutenção espera o ScriptLock por até 30 s (as requisições, 5 s). O
+resultado inclui `ledgerPruned` e `ledgerSize` (entradas restantes). O commit tem a mensagem
 `Gateway: manutenção diária`.
 
 Limitação conhecida: o arquivo morto é um só e `github.read` recusa arquivos acima de
@@ -344,7 +352,7 @@ com payload ou destino diferente retorna `ID_REUSED` antes de qualquer gravaçã
   por eles não é prova criptográfica independente da origem do commit.
 - O limite conservador é **400 ids de mutação por projeto**. A manutenção diária
   poda as entradas `done` com mais de 14 dias (entradas sem timestamp recebem um
-  na primeira execução); entradas `pending` nunca são podadas. Depois da poda, o
+  na primeira execução); entradas `pending` (resultado incerto) nunca são podadas. Depois da poda, o
   replay de um id antigo deixa de ser reconhecido e seria tratado como nova
   mutação: não reenvie ids com mais de 14 dias. `LEDGER_FULL` bloqueia novos ids
   enquanto houver 400 entradas; replays existentes continuam possíveis. Não há
@@ -395,8 +403,9 @@ Erros relevantes: `UNAUTHORIZED`, `INVALID_JSON`, `INVALID_REQUEST`, `INVALID_AR
 `retryable` orienta repetição do **mesmo envelope** com backoff/jitter, não retry
 infinito. Permissões/cota podem exigir intervenção mesmo com `retryable: true`.
 Não devolve corpos de erro de provedores, OAuth tokens, headers, stacks ou URLs
-com credenciais. O código não usa Logger/console no servidor nem logs próprios
-de conteúdo; a plataforma continua controlando seus próprios registros de execução.
+com credenciais. O código só registra com `console.log`, em `dailyMaintenance`, as contagens da
+manutenção e, em falha, o código do erro; nunca conteúdo, mensagens de provedores ou
+credenciais; a plataforma continua controlando seus próprios registros de execução.
 
 ## Referências oficiais consultadas
 

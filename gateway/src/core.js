@@ -254,6 +254,8 @@ var GatewayCore = (function () {
     function identity(req) {
       return hash(canonical({ version: 1, id: req.id, tool: req.tool, args: req.args }));
     }
+    const DETERMINISTIC = ['FILE_CONFLICTED', 'NOT_FOUND', 'SECTION_NOT_FOUND', 'HEADING_NOT_UNIQUE',
+      'ALREADY_EXISTS', 'REPLACE_NOT_UNIQUE'];
     const TASK_TOOLS = ['todo_add', 'todo_done', 'todo_move', 'shopping_add'];
     function target(req) {
       const repo = { owner: c.GITHUB_OWNER, repo: c.GITHUB_REPO, branch: c.GITHUB_BRANCH || 'main' };
@@ -360,7 +362,7 @@ var GatewayCore = (function () {
     function mutate(req) {
       return lock.run(() => {
         const key = hash('ledger:' + req.id), digest = identity(req), destination = target(req);
-        let state = ledger.get(key);
+        let state = ledger.get(key), created = false;
         if (state && (state.hash !== digest || state.target !== destination)) {
           fail('ID_REUSED', 'Id já associado a outro payload ou destino.');
         }
@@ -369,9 +371,21 @@ var GatewayCore = (function () {
           if (ledger.count() >= LIMITS.ledger) fail('LEDGER_FULL', 'Ledger cheio; requer manutenção explícita.');
           state = { hash: digest, target: destination, status: 'pending', at: clock.now() };
           ledger.set(key, state);
+          created = true;
         }
         const save = s => ledger.set(key, s);
-        const result = req.tool === 'calendar_create' ? calendarMutation(req, state) : githubMutation(req, state, save);
+        let result;
+        try {
+          result = req.tool === 'calendar_create' ? calendarMutation(req, state) : githubMutation(req, state, save);
+        } catch (error) {
+          // Falha determinística sem escrita: a entrada criada nesta chamada não deve vazar.
+          // Tentativas anteriores desta chamada terminaram em 409/422 (SHA_CONFLICT, não aplicado).
+          // Incerteza (REMOTE_UNCERTAIN, OUTCOME_UNKNOWN, timeouts, retryable) mantém pending.
+          if (created && error instanceof GatewayError && !error.retryable && DETERMINISTIC.includes(error.code)) {
+            try { ledger.remove(key); } catch (_) { /* A falha original prevalece. */ }
+          }
+          throw error;
+        }
         save({ hash: digest, target: destination, status: 'done', result, at: state.at });
         return result;
       });
@@ -454,6 +468,7 @@ var GatewayCore = (function () {
       }
     }
     const LEDGER_TTL = 14 * 86400000, ARCHIVE_SEED = '# Tarefas concluídas\n';
+    const MAINTENANCE_LOCK_MS = 30000;
     const MAINTENANCE_MESSAGE = 'Gateway: manutenção diária';
     function readTodoFile(path) {
       const file = github.read(path, undefined, '');
@@ -478,54 +493,61 @@ var GatewayCore = (function () {
     }
     function pruneLedger() {
       const now = clock.now();
-      let pruned = 0;
+      let pruned = 0, size = 0;
       for (const entry of ledger.entries()) {
         const s = entry.state;
-        if (!s || s.status !== 'done') continue;
-        if (typeof s.at !== 'number' || !Number.isFinite(s.at)) ledger.set(entry.key, Object.assign({}, s, { at: now }));
-        else if (now - s.at > LEDGER_TTL) { ledger.remove(entry.key); pruned++; }
+        if (s && s.status === 'done') {
+          if (typeof s.at !== 'number' || !Number.isFinite(s.at)) ledger.set(entry.key, Object.assign({}, s, { at: now }));
+          else if (now - s.at > LEDGER_TTL) { ledger.remove(entry.key); pruned++; continue; }
+        }
+        size++;
       }
-      return pruned;
+      return { pruned, size };
     }
     function maintainFiles() {
       const first = readTodoFile(todo.PATHS.tasks);
       // Os dois conflitos são verificados antes de qualquer escrita em arquivo.
       const shopping = readTodoFile(todo.PATHS.shopping);
       const today = clock.today();
-      let moved = { archived: 0, reopenedCleaned: 0 };
+      let moved = { archived: 0, reopenedCleaned: 0 }, shoppingRemoved = 0, failure = null;
       // Arquivo morto primeiro, depois Tarefas.md: uma falha no meio duplica, nunca perde.
+      // As etapas são independentes: o primeiro erro é relançado só depois das duas.
       if (first !== null) {
-        moved = retrySha(n => {
-          const tasks = n === 0 ? first : readTodoFile(todo.PATHS.tasks);
-          if (tasks === null) return { archived: 0, reopenedCleaned: 0 };
-          const old = github.read(todo.PATHS.archive, undefined, '');
-          const r = todo.archive(tasks.content, old === null ? ARCHIVE_SEED : old.content, today);
-          if (old === null ? r.archived > 0 : r.archive !== old.content) writeMaintained(todo.PATHS.archive, r.archive, old);
-          if (r.tasks !== tasks.content) writeMaintained(todo.PATHS.tasks, r.tasks, tasks);
-          return r;
-        });
+        try {
+          moved = retrySha(n => {
+            const tasks = n === 0 ? first : readTodoFile(todo.PATHS.tasks);
+            if (tasks === null) return { archived: 0, reopenedCleaned: 0 };
+            const old = github.read(todo.PATHS.archive, undefined, '');
+            const r = todo.archive(tasks.content, old === null ? ARCHIVE_SEED : old.content, today);
+            if (old === null ? r.archived > 0 : r.archive !== old.content) writeMaintained(todo.PATHS.archive, r.archive, old);
+            if (r.tasks !== tasks.content) writeMaintained(todo.PATHS.tasks, r.tasks, tasks);
+            return r;
+          });
+        } catch (error) { failure = error; }
       }
-      let shoppingRemoved = 0;
       if (shopping !== null) {
-        shoppingRemoved = retrySha(n => {
-          const file = n === 0 ? shopping : readTodoFile(todo.PATHS.shopping);
-          if (file === null) return 0;
-          const r = todo.clearBought(file.content);
-          if (r.content !== file.content) writeMaintained(todo.PATHS.shopping, r.content, file);
-          return r.removed;
-        });
+        try {
+          shoppingRemoved = retrySha(n => {
+            const file = n === 0 ? shopping : readTodoFile(todo.PATHS.shopping);
+            if (file === null) return 0;
+            const r = todo.clearBought(file.content);
+            if (r.content !== file.content) writeMaintained(todo.PATHS.shopping, r.content, file);
+            return r.removed;
+          });
+        } catch (error) { if (!failure) failure = error; }
       }
+      if (failure) throw failure;
       return { archived: moved.archived, reopenedCleaned: moved.reopenedCleaned, shoppingRemoved };
     }
     function maintain() {
       return lock.run(() => {
         // A poda do ledger roda sempre; o erro de arquivo original prevalece sobre falha da poda.
-        let files = null, failure = null, ledgerPruned = 0;
+        let files = null, failure = null, pruneResult = { pruned: 0, size: 0 };
         try { files = maintainFiles(); } catch (error) { failure = error; }
-        try { ledgerPruned = pruneLedger(); } catch (error) { if (!failure) failure = error; }
+        try { pruneResult = pruneLedger(); } catch (error) { if (!failure) failure = error; }
         if (failure) throw failure;
-        return Object.assign({}, files, { ledgerPruned });
-      });
+        return Object.assign({}, files, { ledgerPruned: pruneResult.pruned, ledgerSize: pruneResult.size });
+      }, MAINTENANCE_LOCK_MS);
     }
     return { handle, maintain };
   }

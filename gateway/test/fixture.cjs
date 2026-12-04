@@ -17,6 +17,7 @@ function fixture(initial = {}, overrides = {}) {
   const blobs = new Map(), files = new Map(), snapshots = new Map(), commits = [], cache = new Map(), events = new Map();
   const calls = [];
   let sequence = 0, held = false;
+  const lockWaits = [];
   const faults = {};
   let nowIso = '2026-12-04T15:00:00Z';
   function setFile(path, content, mode = '100644') {
@@ -119,7 +120,7 @@ function fixture(initial = {}, overrides = {}) {
     CacheService: { getScriptCache: () => ({ get: key => cache.get(key),
       put: (key, value) => cache.set(key, value), remove: key => cache.delete(key) }) },
     LockService: { getScriptLock: () => ({
-      tryLock() { if (held || faults.busy) return false; held = true; return true; },
+      tryLock(ms) { lockWaits.push(ms); if (held || faults.busy) return false; held = true; return true; },
       releaseLock() { held = false; }
     }) },
     ScriptApp: { getOAuthToken: () => 'oauth-nao-ecoar' },
@@ -141,7 +142,7 @@ function fixture(initial = {}, overrides = {}) {
   }
   function raw(body, mime = 'application/json') { return app().handle(body, mime); }
   const app = () => apps.create(env, core, schema, webSearch, todo);
-  return { env, app, properties, files, events, commits, calls, faults, cache, setFile, commit, envelope, raw, setNow: iso => { nowIso = iso; },
+  return { env, app, properties, files, events, commits, calls, faults, cache, lockWaits, setFile, commit, envelope, raw, setNow: iso => { nowIso = iso; },
     post: (tool, args, id) => raw(JSON.stringify(envelope(tool, args, id))),
     locked: () => held };
 }

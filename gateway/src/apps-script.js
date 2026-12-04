@@ -219,9 +219,9 @@ var GatewayAppsScript = (function () {
       remove(key) { properties.deleteProperty(prefix + key); }
     };
     const lock = {
-      run(fn) {
+      run(fn, waitMs) {
         const mutex = env.LockService.getScriptLock();
-        if (!mutex.tryLock(5000)) fail('BUSY', 'Gateway ocupado; repita com o mesmo id.', true);
+        if (!mutex.tryLock(waitMs || 5000)) fail('BUSY', 'Gateway ocupado; repita com o mesmo id.', true);
         try { return fn(); }
         finally { mutex.releaseLock(); }
       }

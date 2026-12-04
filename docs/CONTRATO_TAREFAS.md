@@ -61,8 +61,9 @@ tags: [tarefas]
 ### Inserção
 
 Uma tarefa nova entra como `- [ ] item` ao fim da sua seção, **antes das linhas em branco que
-precedem o próximo título**, para a lista continuar contínua no Obsidian. Um item idêntico a
-uma tarefa aberta de qualquer seção não é inserido de novo.
+precedem o próximo título**, para a lista continuar contínua no Obsidian. Um item equivalente a
+uma tarefa aberta de qualquer seção (mesmo texto ignorando maiúsculas, acentos e espaços
+repetidos) não é inserido de novo.
 
 ### Conclusão
 
@@ -82,7 +83,7 @@ mesmas regras de casamento (exato; depois sem diferença de maiúsculas, acentos
 ## `Compras.md`
 
 - Itens como `- [ ] item`, acrescentados ao fim do arquivo, com as mesmas regras de item.
-- Um item idêntico a outro ainda aberto não é inserido de novo.
+- Um item equivalente a outro ainda aberto (ignorando maiúsculas, acentos e espaços repetidos) não é inserido de novo.
 - As linhas `- [x]` são removidas na manutenção diária.
 
 ## `90_Arquivo/Tarefas concluídas.md`
