@@ -57,6 +57,7 @@ def main():
     else:
         print("SKIP: validacao offline do kit PowerShell requer pwsh", flush=True)
     run([sys.executable, HOST / "assistant_check.py"])
+    run([sys.executable, HOST / "todo_check.py"])
     calibrate_venv = ROOT / "tools/.venv-benchmark/Scripts/python.exe"
     if calibrate_venv.is_file():
         run([calibrate_venv, ROOT / "tools/calibrate_speaker_test.py"])
