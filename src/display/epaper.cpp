@@ -301,6 +301,39 @@ bool EPaperDisplay::displayPartBaseImage() {
   return true;
 }
 
+static const uint8_t kRestoreCommands[2] = {0x24, 0x26};
+
+// `previous` vem da RTC slow memory, que o DMA do SPI nao alcanca: envia em
+// blocos copiados para a pilha (RAM interna).
+void EPaperDisplay::writeChunked(const uint8_t *data) {
+  uint8_t chunk[250];
+  for (int offset = 0; offset < bufferLen_ && healthy(); offset += int(sizeof(chunk))) {
+    const int n = bufferLen_ - offset < int(sizeof(chunk)) ? bufferLen_ - offset : int(sizeof(chunk));
+    memcpy(chunk, data + offset, n);
+    writeBytes(chunk, n);
+  }
+}
+
+// Restaura a RAM do controlador (perdida com a energia cortada no deep sleep)
+// sem acionar refresh: 0x24 (novo) e 0x26 (anterior) recebem a moldura
+// anterior, entao o proximo displayPart() so move os pixels que mudaram.
+// init() ja fez o SWRESET (0x12, que desliga o ping-pong); o reset por
+// hardware do initPartial() preserva a RAM. Ref.: esphome/esphome PR 20354.
+// O cursor e reposto antes de cada escrita porque o contador de endereco
+// avanca durante o envio.
+bool EPaperDisplay::restorePartialBase(const uint8_t *previous) {
+  if (!ready() || !previous) return false;
+  for (const uint8_t command : kRestoreCommands) {
+    setCursor(0, height_ - 1);
+    sendCommand(command);
+    writeChunked(previous);
+  }
+  if (!healthy()) return false;
+  memcpy(shadow_, previous, bufferLen_);
+  shadowValid_ = true;
+  return true;
+}
+
 bool EPaperDisplay::initPartial() {
   if (!ready()) return false;
   if (!reset() || !setLut(WF_PARTIAL_1IN54_0)) return false;

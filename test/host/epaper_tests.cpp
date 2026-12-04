@@ -1,4 +1,5 @@
 #include "../../src/display/epaper.h"
+#include "../../src/display/retained_frame.h"
 #include "../../src/ui/canvas.h"
 #include "esp_heap_caps.h"
 #include <algorithm>
@@ -207,6 +208,71 @@ void runtimeFailures() {
   assert(!neverReady.init() && fake.tx == 0 && fake.now == 5120);
   noMoreWork(neverReady);
 }
+size_t countCmd(const std::vector<uint8_t> &c, uint8_t v, size_t from = 0) {
+  return size_t(std::count(c.begin() + from, c.end(), v));
+}
+
+void restoreBase() {
+  std::vector<uint8_t> previous(5000, 0xFF);
+  previous[0] = 0x7F;
+  previous[4999] = 0xFE;
+  resetFake();
+  EPaperDisplay epd(200, 200, pins);
+  assert(!epd.restorePartialBase(previous.data())); // Needs init().
+  assert(fake.tx == 0 && fake.commands.empty());
+  assert(epd.init());
+  assert(!epd.restorePartialBase(nullptr));
+  const size_t mark = fake.commands.size();
+  assert(epd.restorePartialBase(previous.data()));
+  assert(countCmd(fake.commands, 0x24, mark) == 1 && countCmd(fake.commands, 0x26, mark) == 1);
+  assert(countCmd(fake.commands, 0x22, mark) == 0 && countCmd(fake.commands, 0x20, mark) == 0);
+  assert(fake.commands.back() == 0x26);
+  assert(std::find(fake.commands.begin() + mark, fake.commands.end(), 0x24) <
+         std::find(fake.commands.begin() + mark, fake.commands.end(), 0x26));
+  assert(epd.initPartial());
+  std::memcpy(epd.buffer(), previous.data(), 5000);
+  int tx = fake.tx;
+  assert(epd.displayPart() && fake.tx == tx); // Shadow valid and identical: nothing sent.
+  epd.drawPixel(100, 100, EPD_BLACK);
+  const size_t before = fake.commands.size();
+  assert(epd.displayPart());
+  assert(countCmd(fake.commands, 0x24, before) == 1 && countCmd(fake.commands, 0x20, before) == 1);
+  // Failure keeps the display unusable and latched.
+  resetFake();
+  EPaperDisplay bad(200, 200, pins);
+  assert(bad.init());
+  fake.failTx = fake.tx + 1;
+  assert(!bad.restorePartialBase(previous.data()) && bad.error() == EPaperDisplay::Error::Spi);
+  canaries();
+}
+
+void retainedFrame() {
+  assert(crc32(reinterpret_cast<const uint8_t *>("123456789"), 9) == 0xCBF43926u);
+  static RetainedFrame f;
+  std::memset(&f, 0, sizeof(f));
+  assert(!retainedValid(f));
+  std::vector<uint8_t> frame(5000, 0xFF);
+  frame[10] = 0x12;
+  retainedStore(f, frame.data(), true, 20261204);
+  assert(retainedValid(f) && f.partials == 0 && f.fullDay == 20261204u && f.magic == 0x54415246u);
+  assert(std::memcmp(f.data, frame.data(), 5000) == 0);
+  frame[20] = 0x00;
+  retainedStore(f, frame.data(), false, 20261205);
+  assert(retainedValid(f) && f.partials == 1 && f.fullDay == 20261204u);
+  retainedStore(f, frame.data(), false, 20261205);
+  assert(f.partials == 2 && retainedValid(f));
+  f.data[4999] ^= 0x01; // Single flipped bit.
+  assert(!retainedValid(f));
+  f.data[4999] ^= 0x01;
+  assert(retainedValid(f));
+  f.magic ^= 1;
+  assert(!retainedValid(f));
+  f.magic ^= 1;
+  f.crc ^= 1;
+  assert(!retainedValid(f));
+  retainedStore(f, frame.data(), true, 20261206);
+  assert(f.partials == 0 && f.fullDay == 20261206u && retainedValid(f));
+}
 } // namespace
 
 uint32_t millis() { return fake.now; }
@@ -278,6 +344,8 @@ int main() {
   constructionAndSuccess();
   allocationAndSetupFailures();
   runtimeFailures();
+  restoreBase();
+  retainedFrame();
   resetFake();
   std::puts("EPaper real driver + Canvas: constructor, clipping, allocation/GPIO/SPI failures, BUSY timeout/wrap, sticky failure and shadow OK");
 }

@@ -38,6 +38,9 @@ public:
   bool initPartial();
   bool displayPartBaseImage();
   bool displayPart();
+  // Depois de init(): grava `previous` (bufferLen bytes) em 0x24 e 0x26 sem
+  // refresh, para o proximo displayPart() ser parcial. Chamar antes de initPartial().
+  bool restorePartialBase(const uint8_t *previous);
 
   void drawPixel(uint16_t x, uint16_t y, uint8_t color);
 
@@ -89,6 +92,7 @@ private:
   void sendData(uint8_t data);
   void sendCommand(uint8_t command);
   void writeBytes(const uint8_t *data, int len);
+  void writeChunked(const uint8_t *data);
 
   void setWindows(uint16_t xStart, uint16_t yStart, uint16_t xEnd, uint16_t yEnd);
   void setCursor(uint16_t xStart, uint16_t yStart);

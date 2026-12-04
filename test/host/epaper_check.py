@@ -19,7 +19,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="epaper-", dir=build) as temporary:
         exe = Path(temporary) / ("epaper_tests.exe" if os.name == "nt" else "epaper_tests")
         subprocess.run([cxx, "-std=c++11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
-                        "-Itest/host/epaper_stubs", "src/display/epaper.cpp", "src/ui/canvas.cpp",
+                        "-Itest/host/epaper_stubs", "src/display/epaper.cpp", "src/display/retained_frame.cpp", "src/ui/canvas.cpp",
                         "test/host/epaper_tests.cpp", "-o", str(exe.relative_to(ROOT))], cwd=ROOT, check=True, timeout=120)
         subprocess.run([str(exe)], cwd=ROOT, check=True, timeout=30)
 
