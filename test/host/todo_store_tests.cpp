@@ -151,8 +151,19 @@ static void testCacheSanitizing() {
   const std::string huge = "{\"status\":1,\"openCount\":1e300,\"doneTodayCount\":-5,"
                            "\"lastAddedSection\":\"Nada\",\"entries\":[]}";
   CHECK(parseCache(huge.data(), huge.size(), c));
-  CHECK(c.list.openCount == 64 && c.list.doneTodayCount == 0);
+  CHECK(c.list.openCount == 100000 && c.list.doneTodayCount == 0);
   CHECK(c.lastAddedSection.empty());
+  // Totais do gateway acima de 64 sobrevivem ao ciclo parse -> cache.
+  Snapshot snap;
+  const std::string res = "{\"date\":\"d\",\"sections\":[],\"openCount\":100,\"doneTodayCount\":-3}";
+  CHECK(parseTodoList(res.data(), res.size(), snap));
+  CHECK(snap.openCount == 100 && snap.doneTodayCount == 0);
+  Cache rt;
+  rt.list = snap;
+  rt.status = FetchStatus::Ok;
+  std::string js = serializeCache(rt);
+  Cache rt2;
+  CHECK(parseCache(js.data(), js.size(), rt2) && rt2.list.openCount == 100);
   const std::string ok = "{\"status\":1,\"lastAddedSection\":\"Trabalho\",\"entries\":[]}";
   CHECK(parseCache(ok.data(), ok.size(), c) && c.lastAddedSection == "Trabalho");
   std::string many = "{\"status\":1,\"entries\":[";

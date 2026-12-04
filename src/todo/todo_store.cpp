@@ -25,18 +25,14 @@ std::string boundedText(const char *s) {
   return std::string(s, n);
 }
 
-int intField(const cJSON *obj, const char *key, int fallback) {
-  const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
-  return cJSON_IsNumber(v) ? static_cast<int>(v->valuedouble) : fallback;
-}
-
-// Contagem segura: finita e limitada, sem UB no cast para int.
+// Totais reais do gateway (nao o numero de entradas guardadas): iguais online e no cache.
+// NaN, infinito e negativo viram 0; o teto evita UB no cast para int.
+constexpr double kMaxCount = 100000;
 int countField(const cJSON *obj, const char *key, int fallback) {
   const cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
   if (!cJSON_IsNumber(v)) return fallback;
   double d = v->valuedouble;
-  if (!(d >= 0)) return 0;  // negativo ou NaN
-  if (d > static_cast<double>(kMaxEntries)) return static_cast<int>(kMaxEntries);
+  if (!(d >= 0) || d > kMaxCount) return d > kMaxCount ? static_cast<int>(kMaxCount) : 0;
   return static_cast<int>(d);
 }
 
@@ -92,8 +88,8 @@ bool parseTodoList(const char *resultJson, size_t len, Snapshot &out) {
   }
   int opens = 0;
   for (const Entry &e : tmp.entries) opens += e.done ? 0 : 1;
-  tmp.openCount = intField(root.get(), "openCount", opens);
-  tmp.doneTodayCount = intField(root.get(), "doneTodayCount", static_cast<int>(tmp.entries.size()) - opens);
+  tmp.openCount = countField(root.get(), "openCount", opens);
+  tmp.doneTodayCount = countField(root.get(), "doneTodayCount", static_cast<int>(tmp.entries.size()) - opens);
   out = std::move(tmp);
   return true;
 }
@@ -134,8 +130,11 @@ bool parseCache(const char *json, size_t len, Cache &out) {
   if (!root || !cJSON_IsObject(root.get())) return false;
   const cJSON *entries = cJSON_GetObjectItemCaseSensitive(root.get(), "entries");
   if (!cJSON_IsArray(entries)) return false;
-  int status = countField(root.get(), "status", -1);
-  if (status < 0 || status > static_cast<int>(FetchStatus::Conflict)) return false;
+  const cJSON *statusItem = cJSON_GetObjectItemCaseSensitive(root.get(), "status");
+  if (!cJSON_IsNumber(statusItem) || !(statusItem->valuedouble >= 0) ||
+      statusItem->valuedouble > static_cast<double>(FetchStatus::Conflict))
+    return false;
+  int status = static_cast<int>(statusItem->valuedouble);
 
   Cache tmp;
   tmp.status = static_cast<FetchStatus>(status);
