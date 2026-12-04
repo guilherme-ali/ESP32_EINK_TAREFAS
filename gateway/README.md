@@ -13,6 +13,7 @@ Requer Node 22 ou posterior. A partir de `gateway/`:
 npm run lint
 npm test
 npm run build
+npm run smoke   # opcional, usa a rede: ver "Teste de fumaça"
 ```
 
 - `src/core.js`: núcleo síncrono UMD/CommonJS, validação, patches e idempotência.
@@ -21,7 +22,8 @@ npm run build
 - `src/entry.js`: `doGet`, `doPost` e autorização manual do proprietário.
 - `tool-schema.json`: declarações `functionDeclarations` Gemini compartilháveis.
 - `appsscript.json`: runtime V8, escopos explícitos e configuração do web app.
-- `scripts/`: lint com `node --check` e build determinístico por concatenação.
+- `scripts/`: lint com `node --check`, build determinístico por concatenação e
+  `smoke.cjs`, teste de fumaça manual contra o gateway implantado.
 - `test/`: testes Node de protocolo HTTP com serviços simulados e execução do bundle
   em VM, incluindo recuperação de operações cujo resultado não chegou ao ledger.
 
@@ -55,8 +57,9 @@ Não mantenha cópia manual do bundle versionada. Não coloque segredos nos font
 5. Habilite a **Google Calendar API** no projeto Google Cloud associado quando
    necessário (obrigatório em projeto Cloud padrão configurado manualmente).
    As chamadas são REST: não é preciso adicionar o serviço avançado `Calendar`
-   ao editor. O manifesto concede `calendar.events`, `script.external_request`
-   e `script.storage`; não usa CalendarApp, Drive ou acesso geral ao calendário.
+   ao editor. O manifesto concede `calendar.events`, `script.external_request`,
+   `script.storage` e `script.scriptapp` (este só para criar e listar o gatilho
+   diário); não usa CalendarApp, Drive ou acesso geral ao calendário.
 6. Execute manualmente `autorizarGateway` como proprietário e conceda os escopos.
    A conta precisa ter acesso de escrita ao `CALENDAR_ID` escolhido.
 7. **Implantar → Nova implantação → App da Web**: executar como **Eu /
@@ -65,6 +68,12 @@ Não mantenha cópia manual do bundle versionada. Não coloque segredos nos font
    podem proibir esse acesso; nesse caso este modo de operação fica indisponível.
 8. Use a URL **HTTPS `/exec`** da implantação. Atualizações exigem nova versão
    da implantação. `/dev` é para editores e não é a URL de produção.
+9. Execute `installTriggers` uma vez no editor (ver "Manutenção diária").
+
+**Atualizando um projeto existente:** substitua `Code.gs` por `dist/Code.gs` e o
+manifesto por `dist/appsscript.json`, execute `autorizarGateway` de novo (o escopo
+`script.scriptapp` é novo e precisa de consentimento), execute `installTriggers` e
+publique uma **nova versão** em Implantar → Gerenciar implantações.
 
 Nenhum desses passos é executado pelos scripts locais. Este código não faz deploy,
 login, habilitação de API ou acesso a contas durante build/lint/testes.
@@ -152,7 +161,7 @@ não diagnóstico de permissões. Tokens em query nunca são aceitos para POST.
 ## Ferramentas
 
 Importe ou espelhe `tool-schema.json.functionDeclarations` no executor Gemini.
-São sete declarações com `name`, `description` e `parameters`. O próprio servidor
+São doze declarações com `name`, `description` e `parameters`. O próprio servidor
 valida os tipos e campos usando esse schema, além dos limites abaixo. O executor
 acrescenta `version`, `token` e `id` ao envelope; esses campos não são argumentos
 das functions. Nenhuma alteração no firmware é necessária para testar este módulo.
@@ -166,10 +175,63 @@ das functions. Nenhuma alteração no firmware é necessária para testar este m
 | `vault_replace` | `path`, `oldText`, `newText` | Substituição literal de exatamente uma ocorrência, incluindo detecção de ocorrências sobrepostas. |
 | `calendar_list` | `timeMin`, `timeMax` | Até 50 eventos, `truncated`, `limit`; projeção com título resumido, início/fim e status, sem descrição. |
 | `calendar_create` | `title`, `start`, `end`, `timeZone`, `description?`, `reminderMinutes?` | `eventId`, status e `reconciled`. Usa id remoto determinístico e propriedades privadas com id/hash. |
+| `todo_list` | nenhum | `{ date, sections: [{ name, open, doneToday }], openCount, doneTodayCount }` de `Tarefas.md`. |
+| `todo_add` | `section`, `items` | `{ added, alreadyOpen, commit, reconciled }`. |
+| `todo_done` | `items` | `{ done, notFound, ambiguous, commit, reconciled }`. |
+| `todo_move` | `item`, `section` | `{ moved, notFound, ambiguous, alreadyThere, commit, reconciled }`. |
+| `shopping_add` | `items` | `{ added, alreadyOpen, commit, reconciled }`, em `Compras.md`. |
 
 `web_search` **não é implementada nem declarada**: nenhum provedor gratuito foi
 explicitamente configurado. Uma chamada direta recebe `TOOL_DISABLED`. Não existe
 fallback de pesquisa por conhecimento do modelo, scraping ou provedor pago implícito.
+
+### Tarefas e compras
+
+Os arquivos ficam em caminhos fixos na raiz do repositório do vault, **independentes de
+`VAULT_PREFIX`**: `Tarefas.md`, `Compras.md` e `90_Arquivo/Tarefas concluídas.md`. As seções
+de `section` são `Casa`, `Trabalho` e `Mestrado`. Cada item é uma linha de 1 a 120
+caracteres (code points), sem caracteres de controle, e cada chamada aceita de 1 a 10
+itens. O formato e as regras de casamento estão em `docs/CONTRATO_TAREFAS.md`.
+
+`commit` é `null` quando nada mudou (nenhum commit é criado). Após uma resposta perdida,
+repetir o mesmo id devolve `{ commit, reconciled: true }`. Erros próprios: `FILE_CONFLICTED`
+(marcadores de conflito do Obsidian Git em `Tarefas.md` ou `Compras.md`; nada é gravado),
+`USE_TODO_TOOLS` (`vault_create`, `vault_append` ou `vault_replace` em `tarefas.md` ou
+`compras.md`, em qualquer caixa), `SECTION_NOT_FOUND` e `HEADING_NOT_UNIQUE` (não
+retentável).
+
+### Manutenção diária
+
+`installTriggers()` (executar uma vez no editor; idempotente) instala um gatilho diário às
+03:00 no `TIME_ZONE` para `dailyMaintenance()`, que:
+
+- arquiva as tarefas concluídas antes de hoje em `90_Arquivo/Tarefas concluídas.md`, sob
+  `## AAAA-MM` (`- [x]` sem data entram com a data de ontem). O arquivo morto é gravado
+  antes de `Tarefas.md`: uma falha pode duplicar, nunca perder;
+- remove o sufixo `✅` das tarefas reabertas;
+- remove as linhas `- [x]` de `Compras.md`;
+- poda o ledger (ver "Fronteiras reais da garantia").
+
+Arquivos ausentes são ignorados. Um conflito bloqueia toda gravação de arquivo
+(`FILE_CONFLICTED`), mas a poda do ledger ainda roda. O commit tem a mensagem
+`Gateway: manutenção diária`.
+
+Limitação conhecida: o arquivo morto é um só e `github.read` recusa arquivos acima de
+128 KiB; depois de alguns milhares de tarefas arquivadas a manutenção passa a falhar até
+que o arquivo seja dividido manualmente.
+
+### Teste de fumaça
+
+Depois do deploy, em `gateway/`, com valores digitados pelo operador (nunca versionados):
+
+```powershell
+$env:GATEWAY_URL = '<url /exec>'; $env:GATEWAY_TOKEN = '<token>'; npm run smoke
+```
+
+Chama `todo_list` seguindo o redirecionamento do Apps Script e imprime
+`ok <data> <abertas> <feitas hoje>` (saída 0) ou `erro <código>` (saída 1; `NETWORK` para
+falha de rede, `BAD_RESPONSE` para resposta que não é do gateway). Nunca imprime o token
+nem a URL.
 
 ### Vault: segurança e preservação
 
@@ -276,12 +338,14 @@ com payload ou destino diferente retorna `ID_REUSED` antes de qualquer gravaçã
   ScriptLock não coordena projetos diferentes. Editores com permissão no
   repositório/projeto fazem parte da fronteira de confiança; um trailer forjado
   por eles não é prova criptográfica independente da origem do commit.
-- O limite conservador é **400 ids de mutação por projeto**, sem expiração nem
-  pruning automático. `LEDGER_FULL` bloqueia novos ids; replays existentes
-  continuam possíveis. Não há armazenamento ilimitado gratuito. Para manter a
-  garantia, arquive o ledger externamente e implemente migração/rejeição de ids
-  antigos antes de removê-los; este módulo não fornece esse mecanismo. Não
-  aumente o teto sem considerar 500 KB totais e tamanho das entradas.
+- O limite conservador é **400 ids de mutação por projeto**. A manutenção diária
+  poda as entradas `done` com mais de 14 dias (entradas sem timestamp recebem um
+  na primeira execução); entradas `pending` nunca são podadas. Depois da poda, o
+  replay de um id antigo deixa de ser reconhecido e seria tratado como nova
+  mutação: não reenvie ids com mais de 14 dias. `LEDGER_FULL` bloqueia novos ids
+  enquanto houver 400 entradas; replays existentes continuam possíveis. Não há
+  armazenamento ilimitado gratuito. Não aumente o teto sem considerar 500 KB
+  totais e tamanho das entradas.
 - O provedor pode ter consistência eventual; a detecção de colisões de ids no
   Calendar também tem limitações documentadas. Não há transação distribuída ou
   garantia absoluta de exactly-once entre Google, GitHub e Script Properties.
@@ -321,7 +385,7 @@ um número de operações gratuitas por dia neste README.
 
 Erros relevantes: `UNAUTHORIZED`, `INVALID_JSON`, `INVALID_REQUEST`, `INVALID_ARGS`,
 `INVALID_PATH`, `INVALID_TIME`, `NOT_FOUND`, `ALREADY_EXISTS`, `HEADING_NOT_UNIQUE`,
-`REPLACE_NOT_UNIQUE`, `RESULT_TOO_LARGE`, `FILE_TOO_LARGE`, `ID_REUSED`, `BUSY`,
+`REPLACE_NOT_UNIQUE`, `FILE_CONFLICTED`, `USE_TODO_TOOLS`, `SECTION_NOT_FOUND`, `RESULT_TOO_LARGE`, `FILE_TOO_LARGE`, `ID_REUSED`, `BUSY`,
 `SHA_CONFLICT`, `REMOTE_UNCERTAIN`, `REQUEST_BUDGET`, `PROVIDER_AUTH_OR_QUOTA`,
 `LEDGER_FULL`, `LEDGER_CORRUPT`, `RECONCILIATION_REQUIRED` e `EVENT_GONE`.
 `retryable` orienta repetição do **mesmo envelope** com backoff/jitter, não retry

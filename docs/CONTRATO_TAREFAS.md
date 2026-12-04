@@ -55,7 +55,7 @@ tags: [tarefas]
 
 ### Item
 
-- Uma linha só, não vazia depois de `trim`, com até 120 caracteres.
+- Uma linha só, não vazia depois de `trim`, com até 120 caracteres (code points), sem caracteres de controle.
 - Um prefixo `- [ ] ` no início do texto recebido é removido.
 
 ### Inserção
@@ -74,6 +74,10 @@ O casamento do texto falado com a tarefa é, nesta ordem:
 1. igualdade exata depois de `trim`;
 2. igualdade ignorando maiúsculas, acentos e espaços repetidos, desde que única. Se casar com
    mais de uma tarefa, nada é alterado.
+
+`todo_move` move uma tarefa aberta para o fim de outra seção sem alterar o texto dela, com as
+mesmas regras de casamento (exato; depois sem diferença de maiúsculas, acentos e espaços, e
+único) e a mesma regra de inserção.
 
 ## `Compras.md`
 
