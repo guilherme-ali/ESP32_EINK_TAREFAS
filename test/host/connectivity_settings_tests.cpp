@@ -12,24 +12,11 @@ int main() {
   Host::resetNvs();
   SettingsStore first;
   assert(first.begin());
-  assert(!first.get().assistantEnabled && !first.get().bleFallbackEnabled);
-  assert(first.get().blePasskey >= 100000 && first.get().blePasskey <= 999999);
-  const uint32_t pin = first.get().blePasskey;
+  assert(!first.get().assistantEnabled);
   ++passed;
-  assert(first.savePhone(true, 123456));
   Host::rebootNvs();
   SettingsStore restarted;
   assert(restarted.begin());
-  assert(restarted.get().bleFallbackEnabled && restarted.get().blePasskey == 123456);
-  assert(!restarted.savePhone(true, 1000000));
-  assert(restarted.get().blePasskey == 123456 && pin != 0);
-  ++passed;
-  Host::failPuts.insert("cfg/blePin");
-  assert(!restarted.savePhone(false, 654321));
-  assert(restarted.get().bleFallbackEnabled && restarted.get().blePasskey == 123456);
-  assert(std::get<uint8_t>(Host::nvs["cfg"]["bleFallback"]) == 1);
-  Host::failPuts.clear();
-  ++passed;
   const char *url = "https://script.google.com/macros/s/deployment_123/exec";
   const std::string token(64, 's');
   assert(restarted.saveAssistant(true, "gemini-3.1-flash-live-preview", url, token.c_str(), "America/Sao_Paulo"));
@@ -128,5 +115,5 @@ int main() {
     assert(std::isnan(test.raw) ? std::isnan(raw) : raw == test.raw);
   }
   ++passed;
-  std::cout << "Connectivity settings: " << passed << "/13 grupos OK\n";
+  std::cout << "Connectivity settings: " << passed << "/11 grupos OK\n";
 }

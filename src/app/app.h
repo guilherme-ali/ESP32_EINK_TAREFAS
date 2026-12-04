@@ -93,7 +93,6 @@ private:
     SyncBusy,
     AssistantBusy,
     AssistantResult,
-    PhonePairing,
     ExportBusy,
   };
 
@@ -131,8 +130,6 @@ private:
   ConnectRequestFn onAssistantConnectRequested_ = nullptr;
   uint32_t assistantLastDrawMs_ = 0;
   AssistantJob::State assistantLastState_ = AssistantJob::State::Idle;
-  uint32_t phonePairingStarted_ = 0;
-  bool phonePairingReady_ = false;
 
   int noteCount_ = 0;
   uint32_t notesDriveGeneration_ = 0;
@@ -213,8 +210,6 @@ private:
   bool playSelected(int index);
   void startAssistant();
   void serviceAssistant();
-  void startPhonePairing();
-  void stopPhonePairing();
   void startNoteExport();
   void serviceNoteExport();
   void probeAssistantModels(bool configure);

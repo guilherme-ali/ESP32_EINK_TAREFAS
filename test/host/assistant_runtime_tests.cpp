@@ -232,32 +232,23 @@ static std::vector<uint8_t> processedStereoPcm(const std::vector<uint8_t> &mono)
 }
 static void delayedAudioPlayback() {
   ++cases;
-  for (unsigned mode = 0; mode < 3; ++mode) {
-    reset(); phoneRoute = mode != 1; playbackWriteLimit = 1024;
-    Settings s; AudioCodec codec; AssistantJob job;
-    std::vector<uint8_t> head(mode == 1 ? 30000 : 2048, 0x21), tail(3072, 0x54);
-    afterEnd = audioMessage(head); delayedAfterEnd = audioMessage(tail, true);
-    CHECK(job.start(s, codec, connectCallback)); CHECK(wait([] { return captureReads > 3; })); job.release();
-    CHECK(wait([] { return responseHeadRead.load(); }));
-    if (mode == 1) CHECK(wait([] { return writes > 0; })); // Wi-Fi remains progressive.
-    else { sleep(250); CHECK(writes == 0 && rateChanges == 0); }
-    if (mode == 2) job.cancel();
-    else releaseResponseTail = true;
-    auto snap = finish(job);
-    CHECK(snap.bufferedAudio == (mode != 1));
-    if (mode == 2) CHECK(snap.state == AssistantJob::State::Failed && playback.empty());
-    else {
-      CHECK(snap.state == AssistantJob::State::Done);
-      head.insert(head.end(), tail.begin(), tail.end());
-      CHECK(playback == processedStereoPcm(head));
-      CHECK(snap.receivedAudioMs == head.size() / 48 && snap.playedAudioMs == snap.receivedAudioMs);
-      if (mode == 0) CHECK(snap.rebufferCount == 0);
-    }
-    ack(job);
-  }
+  reset(); playbackWriteLimit = 1024;
+  Settings s; AudioCodec codec; AssistantJob job;
+  std::vector<uint8_t> head(30000, 0x21), tail(3072, 0x54);
+  afterEnd = audioMessage(head); delayedAfterEnd = audioMessage(tail, true);
+  CHECK(job.start(s, codec, connectCallback)); CHECK(wait([] { return captureReads > 3; })); job.release();
+  CHECK(wait([] { return responseHeadRead.load(); }));
+  CHECK(wait([] { return writes > 0; })); // Wi-Fi playback is progressive.
+  releaseResponseTail = true;
+  auto snap = finish(job);
+  CHECK(snap.state == AssistantJob::State::Done);
+  head.insert(head.end(), tail.begin(), tail.end());
+  CHECK(playback == processedStereoPcm(head));
+  CHECK(snap.receivedAudioMs == head.size() / 48 && snap.playedAudioMs == snap.receivedAudioMs);
+  ack(job);
 }
 static void longBufferedAudio() {
-  ++cases; reset(); phoneRoute = true; playbackWriteLimit = 1024; fastTaskYield = true;
+  ++cases; reset(); playbackWriteLimit = 1024; fastTaskYield = true;
   Settings s; AudioCodec codec; AssistantJob job;
   std::vector<uint8_t> expected;
   afterEnd.clear();
@@ -269,32 +260,9 @@ static void longBufferedAudio() {
   }
   CHECK(job.start(s, codec, connectCallback)); CHECK(wait([] { return captureReads > 3; })); job.release();
   auto snap = finish(job, 15000);
-  CHECK(snap.state == AssistantJob::State::Done && snap.bufferedAudio);
+  CHECK(snap.state == AssistantJob::State::Done);
   CHECK(playback == processedStereoPcm(expected)); // Exceeds the ring: no deadlock, lost/repeated sample or wrap corruption.
   CHECK(snap.receivedAudioMs == expected.size() / 48 && snap.playedAudioMs == snap.receivedAudioMs);
-  ack(job);
-}
-static void blePlaybackCanStartBeforeSocketTeardown() {
-  ++cases; reset(); phoneRoute = true; playbackWriteLimit = 1024; closeDelayMs = 250;
-  Settings s; AudioCodec codec; AssistantJob job;
-  CHECK(job.start(s, codec, connectCallback)); CHECK(wait([] { return captureReads > 3; })); job.release();
-  CHECK(wait([] { return closingSocket.load(); }));
-  CHECK(wait([] { return writeDuringClose.load(); }));
-  auto snap = finish(job);
-  CHECK(snap.state == AssistantJob::State::Done && snap.telemetry.phoneRoute);
-  CHECK(snap.telemetry.responseReadyUs && snap.telemetry.networkDoneUs > snap.telemetry.responseReadyUs);
-  CHECK(playback == processedStereoPcm(std::vector<uint8_t>{0x34,0x12,0xfe,0xff,0,0x80,0xff,0x7f}));
-  ack(job);
-}
-static void fullBufferAblationWaitsForSocketTeardown() {
-  ++cases; reset(); phoneRoute = true; earlyPlayback = false; playbackWriteLimit = 1024; closeDelayMs = 250;
-  Settings s; AudioCodec codec; AssistantJob job;
-  CHECK(job.start(s, codec, connectCallback)); CHECK(wait([] { return captureReads > 3; })); job.release();
-  CHECK(wait([] { return closingSocket.load(); }));
-  sleep(80); CHECK(writes == 0);
-  auto snap = finish(job);
-  CHECK(snap.state == AssistantJob::State::Done && playback.size() == (4 + 120) * 4);
-  CHECK(snap.telemetry.responseReadyUs && snap.telemetry.networkDoneUs > snap.telemetry.responseReadyUs);
   ack(job);
 }
 static std::vector<uint8_t> uploadedPcm() {
@@ -414,7 +382,7 @@ static void adoptedThirtySecondLimit() {
 static void adoptedResponseBackpressure() {
   ++cases;
   for (unsigned mode = 0; mode < 2; ++mode) {
-    reset(); phoneRoute = true; playbackWriteLimit = 1024; fastTaskYield = true;
+    reset(); playbackWriteLimit = 1024; fastTaskYield = true;
     Settings s; AudioCodec codec; CaptureSession capture; AssistantJob job;
     sessionPrefix.assign(1025, 1357); sessionTail.assign(33, -1357);
     std::vector<uint8_t> expected;
@@ -435,7 +403,7 @@ static void adoptedResponseBackpressure() {
       CHECK(writes == 0 && playbackPreparations == 0 && sessionEnds == 0);
     }
     job.release(); auto snap = finish(job, 15000);
-    CHECK(snap.state == AssistantJob::State::Done && snap.bufferedAudio);
+    CHECK(snap.state == AssistantJob::State::Done);
     if (mode == 1) CHECK(playback == processedStereoPcm(expected)); // Ring wrap with captureDone-dependent backpressure.
     CHECK(sessionEnds == 1 && !playbackBeforeSessionEnd && !sessionReadAfterEnd);
     auto input = sessionPrefix; input.insert(input.end(), sessionTail.begin(), sessionTail.end());
@@ -495,8 +463,8 @@ static void closeAfterResponse() {
   const std::string complete = "{\"serverContent\":{\"turnComplete\":true}}";
   const std::string call = "{\"toolCall\":{\"functionCalls\":[{\"id\":\"close-tool\",\"name\":\"vault_append\",\"args\":{\"path\":\"a.md\",\"text\":\"literal\"}}]}}";
   const std::vector<uint8_t> pcm = {0x34, 0x12, 0xfe, 0xff, 0, 0x80, 0xff, 0x7f};
-  for (unsigned route = 0; route < 2; ++route) for (unsigned mode = 0; mode < 21; ++mode) {
-    reset(); phoneRoute = route != 0; fastTaskYield = true; playbackWriteLimit = 1024;
+  for (unsigned mode = 0; mode < 21; ++mode) {
+    reset(); fastTaskYield = true; playbackWriteLimit = 1024;
     Settings s; AudioCodec codec; AssistantJob job;
     afterEnd = audioMessage(pcm) + '\x1e' + complete;
     wireAfterEnd = serverClose(1000); eofAfterEnd = true;
@@ -595,7 +563,7 @@ int main() {
   uint8_t digest[20]; CHECK(!mbedtls_sha1_ret(reinterpret_cast<const unsigned char *>(challenge.data()), challenge.size(), digest));
   CHECK(base64(digest, 20) == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
   preservationAndAudioOnly(); earlyAudio(); configurationAndResources(); failuresAndTimeouts(); toolsAndCancellation(); gatewayRedirectTransport(); timeLimitsAndRedaction();
-  delayedAudioPlayback(); longBufferedAudio(); blePlaybackCanStartBeforeSocketTeardown(); fullBufferAblationWaitsForSocketTeardown();
+  delayedAudioPlayback(); longBufferedAudio();
   adoptedPrefixAndRelease(); adoptedStoppedAndStreamingDrain(); adoptedFailuresAndCancellation(); adoptedThirtySecondLimit();
   adoptedResponseBackpressure();
   adoptedLifetimeUntilFinished(); closeAfterResponse();

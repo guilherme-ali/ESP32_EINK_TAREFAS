@@ -10,8 +10,6 @@
 #include <LittleFS.h>
 #include "../storage/note_files.h"
 #include <esp_heap_caps.h>
-#include "../connectivity/network_route.h"
-#include "../connectivity/ble_relay.h"
 #include "../net/gemini_client.h"
 #include "../assistant/live_protocol.h"
 
@@ -64,7 +62,7 @@ constexpr int kScreensaverTimeoutCount = sizeof(kScreensaverTimeouts) / sizeof(k
 
 const char *const kWallpaperNames[] = {"Montanhas", "Topo", "Estrelas", "Ondas", "Pontos"};
 
-enum RootIdx { kRootRecord = 0, kRootNotes, kRootSync, kRootPhone, kRootWifi, kRootSettings, kRootAbout, kRootCount };
+enum RootIdx { kRootRecord = 0, kRootNotes, kRootSync, kRootWifi, kRootSettings, kRootAbout, kRootCount };
 
 enum NoteDetailIdx {
   kNdSummary = 0,
@@ -149,7 +147,7 @@ void App::handleButtonOverflow() {
 
 bool App::canSleep() const {
   return !isAudioActive() && !isSyncActive() && !isExportActive() &&
-         !recorder_.isActive() && !feedback_.busy() && screen_ != Screen::Saving && screen_ != Screen::PhonePairing;
+         !recorder_.isActive() && !feedback_.busy() && screen_ != Screen::Saving;
 }
 
 void App::markActivity() { lastActivityMs_ = millis(); }
@@ -224,9 +222,9 @@ void App::goWifiMenu() {
 // Bloqueante - desenha sua propria tela de espera.
 bool App::ensureOnline() {
   ensureUi();
-  if (NetworkRoute::online() && (!settingsStore_.hasDriveApp() || settingsStore_.hasDriveAuth())) return true;
+  if (WiFi.status() == WL_CONNECTED && (!settingsStore_.hasDriveApp() || settingsStore_.hasDriveAuth())) return true;
   Screens::drawState(canvas_, epd_, Screens::StateIcon::Wifi, "conectando",
-                      "Wi-Fi primeiro; celular BLE como alternativa");
+                      "Wi-Fi");
   return onConnectRequested_ ? onConnectRequested_() : false;
 }
 
@@ -235,7 +233,7 @@ bool App::ensureOnline() {
 // que nao vai a lugar nenhum sem Wi-Fi).
 void App::reportNoNetworkAndGoHome() {
   Screens::drawText(canvas_, epd_, "Sincronizar",
-                     "Sem acesso a internet. Confira o Wi-Fi ou o celular pareado com Bluetooth e dados ativos. "
+                     "Sem acesso a internet. Confira o Wi-Fi. "
                      "A nota continua salva.");
   delay(2500);
   goHome();
@@ -282,7 +280,6 @@ void App::drawRootMenu() {
     strncpy(items[kRootSync].value, "bloq", sizeof(items[kRootSync].value) - 1);
   }
   setItem(items[kRootWifi], "Wi-Fi");
-  setItem(items[kRootPhone], "Parear celular (BLE)");
   setItem(items[kRootSettings], "Configuracoes");
   setItem(items[kRootAbout], "Sobre");
 
@@ -591,7 +588,6 @@ bool App::playSelected(int index) {
 void App::startAssistant() {
   if (recording_ || isSyncActive() || isExportActive() || assistantJob_.active()) return;
   free(textViewerBuf_); textViewerBuf_ = nullptr;
-  NetworkRoute::configure(settingsStore_.get());
   BootTrace::mark(BootTrace::IntentResolved);
   if (capturePending_ && (captureFailed_ || capture_.failed())) {
     cancelPendingCapture();
@@ -617,7 +613,7 @@ void App::serviceAssistant() {
     if (!assistantJob_.acknowledgeFinished()) return;
     const AssistantJob::Telemetry &m = view.telemetry;
     Serial.printf("[AssistantMetrics] turn=%lu route=%s release_src=%u release_us=%lu route_begin_us=%lu route_ready_us=%lu net_connect_us=%lu ws_upgrade_us=%lu setup_complete_us=%lu capture_done_us=%lu backlog_release=%lu backlog_max=%lu input_bytes=%lu first_input_us=%lu last_input_us=%lu activity_end_us=%lu first_audio_us=%lu first_pcm_us=%lu turn_complete_us=%lu response_ready_us=%lu first_i2s_us=%lu last_i2s_us=%lu network_done_us=%lu\n",
-                  static_cast<unsigned long>(m.turnId), m.routeKnown ? (m.phoneRoute ? "ble" : "wifi") : "none", m.releaseSource,
+                  static_cast<unsigned long>(m.turnId), "wifi", m.releaseSource,
                   static_cast<unsigned long>(m.releaseUs), static_cast<unsigned long>(m.routeBeginUs),
                   static_cast<unsigned long>(m.routeReadyUs), static_cast<unsigned long>(m.networkConnectUs),
                   static_cast<unsigned long>(m.wsUpgradeUs), static_cast<unsigned long>(m.setupCompleteUs),
@@ -628,18 +624,13 @@ void App::serviceAssistant() {
                   static_cast<unsigned long>(m.firstPcmUs), static_cast<unsigned long>(m.turnCompleteUs),
                   static_cast<unsigned long>(m.responseReadyUs), static_cast<unsigned long>(m.firstI2sUs),
                   static_cast<unsigned long>(m.lastI2sUs), static_cast<unsigned long>(m.networkDoneUs));
-    Serial.printf("[AssistantMedia] turn=%lu media=%s tx_bytes=%lu rx_bytes=%lu encode_us=%lu decode_us=%lu stack_free_min_bytes=%lu\n",
-                  static_cast<unsigned long>(m.turnId), m.media, static_cast<unsigned long>(m.mediaSentBytes),
-                  static_cast<unsigned long>(m.mediaReceivedBytes), static_cast<unsigned long>(m.encodeUs),
-                  static_cast<unsigned long>(m.decodeUs), static_cast<unsigned long>(m.networkStackFreeBytes));
-    Serial.printf("[AssistantDone] turn=%lu state=%d captured_ms=%lu audio_rx_ms=%lu audio_tx_ms=%lu rebuffer=%lu buffered=%d erro=%s texto=%s\n",
+    Serial.printf("[AssistantMedia] turn=%lu stack_free_min_bytes=%lu\n",
+                  static_cast<unsigned long>(m.turnId), static_cast<unsigned long>(m.networkStackFreeBytes));
+    Serial.printf("[AssistantDone] turn=%lu state=%d captured_ms=%lu audio_rx_ms=%lu audio_tx_ms=%lu rebuffer=%lu erro=%s texto=%s\n",
                   static_cast<unsigned long>(m.turnId), static_cast<int>(view.state), static_cast<unsigned long>(view.capturedMs),
                   static_cast<unsigned long>(view.receivedAudioMs), static_cast<unsigned long>(view.playedAudioMs),
-                  static_cast<unsigned long>(view.rebufferCount), view.bufferedAudio,
+                  static_cast<unsigned long>(view.rebufferCount),
                   view.error, view.text);
-    const bool diagnosticWifi = NetworkRoute::diagnosticRoute() == DiagnosticRoute::WifiOnly;
-    if (m.phoneRoute || (diagnosticWifi && PhoneRelay::ready())) NetworkRoute::finishRetainingPhone(30000);
-    else NetworkRoute::finish();
     wifiMgr_.disconnect();
     screen_ = Screen::AssistantResult;
     ensureUi();
@@ -654,38 +645,14 @@ void App::serviceAssistant() {
   feedback_.request(visual);
 }
 
-void App::startPhonePairing() {
-  if (isSyncActive() || isExportActive() || isAudioActive()) return;
-  ensureUi();
-  Settings &cfg = settingsStore_.get();
-  if (!settingsStore_.savePhone(true, cfg.blePasskey)) {
-    showSyncResult("Falha ao salvar configuracao do celular."); return;
-  }
-  NetworkRoute::configure(cfg);
-  if (!PhoneRelay::begin(cfg.blePasskey)) {
-    showSyncResult("Nao foi possivel iniciar o pareamento BLE."); return;
-  }
-  screen_ = Screen::PhonePairing;
-  phonePairingStarted_ = millis();
-  phonePairingReady_ = false;
-  char message[200];
-  snprintf(message, sizeof(message), "Abra o app IdeiaRec no celular e escolha Parear.\n\nPIN: %06lu\n\nJanela de 2 minutos.",
-           static_cast<unsigned long>(cfg.blePasskey));
-  Screens::drawText(canvas_, epd_, "Parear celular", message, "PWR/BOOT: voltar");
-  markActivity();
-}
-
-void App::stopPhonePairing() { NetworkRoute::finish(); }
-
 void App::probeAssistantModels(bool configure) {
   if (isSyncActive() || isAudioActive() || isExportActive()) return;
   const Settings &cfg = settingsStore_.get();
   if (!cfg.sttApiKey[0] || !cfg.geminiFreeConfirmed) {
     Serial.println("[Assistant] Configure a chave e confirme o projeto gratuito no portal."); return;
   }
-  NetworkRoute::configure(cfg);
   if (!onAssistantConnectRequested_ || !onAssistantConnectRequested_()) {
-    Serial.println("[Assistant] Sem internet para consultar modelos Live."); NetworkRoute::finish(); return;
+    Serial.println("[Assistant] Sem internet para consultar modelos Live."); wifiMgr_.disconnect(); return;
   }
   const char *selected = nullptr;
   for (const char *candidate : {"gemini-3.8-live", "gemini-3.1-flash-live-preview"}) {
@@ -708,7 +675,7 @@ void App::probeAssistantModels(bool configure) {
                                                    cfg.assistantGatewayToken, cfg.assistantTimeZone);
     Serial.printf("[Assistant] modelo=%s configurado=%d\n", selected, saved);
   } else if (configure) Serial.println("[Assistant] Nenhum candidato Live disponivel; configuracao preservada.");
-  NetworkRoute::finish();
+  wifiMgr_.disconnect();
   markActivity();
 }
 
@@ -717,7 +684,6 @@ void App::startNoteExport() {
   ensureUi();
   NoteEntry entry;
   if (!notes_.getAt(notesSel_, entry)) return;
-  NetworkRoute::configure(settingsStore_.get());
   exportJob_.start(settingsStore_.get(), entry.path, onAssistantConnectRequested_);
   screen_ = Screen::ExportBusy;
   Screens::drawText(canvas_, epd_, "Obsidian", "Exportando a transcricao/Markdown para o GitHub...", "PWR: cancelar");
@@ -728,7 +694,6 @@ void App::serviceNoteExport() {
   NoteExportJob::Snapshot view;
   exportJob_.snapshot(view);
   if (!view.finished || !exportJob_.acknowledgeFinished()) return;
-  NetworkRoute::finish();
   wifiMgr_.disconnect();
   showSyncResult(view.message, true);
 }
@@ -760,12 +725,10 @@ bool App::startSync(int index, bool forNote, const char *wavPath) {
   // Conexao/NTP/pareamento continuam no main, antes de capturar a configuracao
   // e escolher pendencias (um novo pareamento pode mudar a geracao do Drive).
   if (!ensureOnline()) {
-    NetworkRoute::finish();
     if (wasOff) wifiMgr_.disconnect();
     reportNoNetworkAndGoHome(); return false;
   }
   if (settingsStore_.hasDriveApp() && !settingsStore_.hasDriveAuth()) {
-    NetworkRoute::finish();
     if (wasOff) wifiMgr_.disconnect();
     showSyncResult("Drive nao autorizado. Conecte novamente e conclua o pareamento.", forNote);
     return false;
@@ -774,7 +737,6 @@ bool App::startSync(int index, bool forNote, const char *wavPath) {
   free(textViewerBuf_); textViewerBuf_ = nullptr;
   SyncJob::StartResult result = syncJob_.start(notes_, index, wavPath);
   if (result != SyncJob::StartResult::Started) {
-    NetworkRoute::finish();
     if (wasOff) wifiMgr_.disconnect();
     const char *message = "Nao foi possivel criar o worker de sincronizacao.";
     if (result == SyncJob::StartResult::NothingPending) message = "Nenhuma nota pendente. Arquivos locais ja sincronizados.";
@@ -799,7 +761,6 @@ void App::serviceSync() {
   if (snapshot.finished) {
     if (!syncJob_.acknowledgeFinished()) return;
     notes_.markDirty(); // exclusivamente main, apos worker fechar FS/TLS/NVS
-    NetworkRoute::finish();
     if (syncDisconnectAfter_) wifiMgr_.disconnect();
     syncDisconnectAfter_ = false;
     String report = "IA:" + String(snapshot.ai) + " | Drive:" + String(snapshot.uploaded) +
@@ -934,10 +895,6 @@ void App::onButton(BtnId id, BtnAction action) {
       if (id == BtnId::Boot && action == BtnAction::LongPress) startAssistant();
       else { cancelPendingCapture(); goHome(); }
       break;
-    case Screen::PhonePairing:
-      stopPhonePairing();
-      goRootMenu();
-      break;
     case Screen::Saving: break;
     case Screen::SyncBusy: break;
     case Screen::SyncResult:
@@ -1008,9 +965,6 @@ void App::onButtonRootMenu(BtnId id, BtnAction action) {
       break;
     case kRootWifi:
       goWifiMenu();
-      break;
-    case kRootPhone:
-      startPhonePairing();
       break;
     case kRootSettings:
       goSettings();
@@ -1376,7 +1330,6 @@ void App::onButtonKeyboardPassword(BtnId id, BtnAction action) {
 
 void App::loop() {
   if (capturePending_) return; // classify the wake gesture before UI/catalog work
-  NetworkRoute::service();
   if (assistantJob_.active() || screen_ == Screen::AssistantBusy) { serviceAssistant(); return; }
   if (screen_ == Screen::Recording) {
     feedback_.request(ListeningFeedback::State::Listening);
@@ -1387,16 +1340,6 @@ void App::loop() {
   if (feedbackRestorePending_) { goHome(); return; }
   ensureUi();
   if (exportJob_.active() || screen_ == Screen::ExportBusy) { serviceNoteExport(); return; }
-  if (screen_ == Screen::PhonePairing) {
-    const bool ready = PhoneRelay::ready();
-    if (ready && !phonePairingReady_) {
-      phonePairingReady_ = true;
-      Screens::drawText(canvas_, epd_, "Celular conectado", "Pareamento pronto. O app pode trabalhar em segundo plano."
-                        "\n\nAperte um botao para voltar.", "PWR/BOOT: voltar");
-    }
-    if (millis() - phonePairingStarted_ >= 120000) { stopPhonePairing(); goHome(); }
-    return;
-  }
   if (isSyncActive()) { serviceSync(); return; }
 
   // Fora da gravacao, qualquer tela (inicial ou menus) dorme sozinha
@@ -1419,43 +1362,6 @@ void App::diagnosticCommand(const String &command) {
   }
   if (exportJob_.active()) {
     Serial.println("[Diag] exportacao ao Obsidian em andamento"); return;
-  }
-  if (command == "benchmark-route auto" || command == "benchmark-route wifi" || command == "benchmark-route phone") {
-    if (assistantJob_.active() || isSyncActive()) {
-      Serial.println("[Diag] rota de benchmark nao pode mudar durante uma operacao"); return;
-    }
-    const auto route = command == "benchmark-route wifi" ? DiagnosticRoute::WifiOnly :
-      command == "benchmark-route phone" ? DiagnosticRoute::PhoneOnly : DiagnosticRoute::Auto;
-    NetworkRoute::setDiagnosticRoute(route);
-    Serial.printf("[BenchmarkRoute] %s\n", route == DiagnosticRoute::WifiOnly ? "wifi" :
-      route == DiagnosticRoute::PhoneOnly ? "phone" : "auto");
-    return;
-  }
-  if (command == "benchmark-playback full" || command == "benchmark-playback ready") {
-    if (assistantJob_.active() || isSyncActive()) {
-      Serial.println("[Diag] buffer de benchmark nao pode mudar durante uma operacao"); return;
-    }
-    const bool early = command == "benchmark-playback ready";
-    NetworkRoute::setDiagnosticEarlyPlayback(early);
-    Serial.printf("[BenchmarkPlayback] %s\n", early ? "ready" : "full");
-    return;
-  }
-  if (command.startsWith("benchmark-media ")) {
-    if (assistantJob_.active() || isSyncActive()) {
-      Serial.println("[Diag] midia nao pode mudar durante uma operacao"); return;
-    }
-    const String name = command.substring(16);
-    DiagnosticMedia profile;
-    if (name == "default") profile = NetworkRoute::kDefaultPhoneMedia;
-    else if (name == "legacy") profile = DiagnosticMedia::Legacy;
-    else if (name == "pcm") profile = DiagnosticMedia::Pcm;
-    else if (name == "opus64") profile = DiagnosticMedia::Opus64;
-    else if (name == "opus48") profile = DiagnosticMedia::Opus48;
-    else if (name == "opus32") profile = DiagnosticMedia::Opus32;
-    else { Serial.println("[Diag] midia invalida; use default/legacy/pcm/opus64/opus48/opus32"); return; }
-    NetworkRoute::setDiagnosticMedia(profile);
-    Serial.printf("[BenchmarkMedia] %s\n", name.c_str());
-    return;
   }
 #if ARDUINO_USB_CDC_ON_BOOT
   if (command == "feedback-start") {
@@ -1517,8 +1423,6 @@ void App::diagnosticCommand(const String &command) {
   if (command == "assistant-models" || command == "assistant-enable") {
     probeAssistantModels(command == "assistant-enable"); return;
   }
-  if (command == "phone-pair" && !isSyncActive() && !isAudioActive()) { startPhonePairing(); return; }
-  if (command == "phone-stop" && screen_ == Screen::PhonePairing) { stopPhonePairing(); goHome(); return; }
   if (command == "assistant-start" && !isSyncActive() && !isAudioActive()) { startAssistant(); return; }
   if (command == "assistant-release") { assistantJob_.release(); return; }
   if (command == "assistant-cancel") { assistantJob_.cancel(); return; }
@@ -1527,7 +1431,7 @@ void App::diagnosticCommand(const String &command) {
     assistantJob_.snapshot(snapshot);
     Serial.printf("[Assistant] turn=%lu state=%d captured_ms=%lu released=%d finished=%d route=%s\n",
                   static_cast<unsigned long>(snapshot.telemetry.turnId), static_cast<int>(snapshot.state), static_cast<unsigned long>(snapshot.capturedMs),
-                  snapshot.released, snapshot.finished, NetworkRoute::label());
+                  snapshot.released, snapshot.finished, "wifi");
     if (command == "status") Serial.println("[DiagDone] status");
     return;
   }
@@ -1575,16 +1479,9 @@ void App::diagnosticCommand(const String &command) {
     Serial.printf("[Status] IA auto=%d gratuito_confirmado=%d STT=%s MD=%s Drive_config=%d autorizado=%d\n",
                   cfg.sttAutoModel, cfg.geminiFreeConfirmed, cfg.sttModel, cfg.summaryModel,
                   settingsStore_.hasDriveApp(), settingsStore_.hasDriveAuth());
-    Serial.printf("[Status] rota=%s BLE_config=%d BLE_ativo=%d BLE_pronto=%d assistente=%d live=%s gateway=%d heap=%u\n",
-                  NetworkRoute::label(), cfg.bleFallbackEnabled, PhoneRelay::active(), PhoneRelay::ready(),
+    Serial.printf("[Status] rota=%s assistente=%d live=%s gateway=%d heap=%u\n",
+                  WiFi.status() == WL_CONNECTED ? "Wi-Fi" : "offline",
                   cfg.assistantEnabled, cfg.assistantModel, cfg.assistantGatewayUrl[0] != '\0', ESP.getFreeHeap());
-    Serial.printf("[Status] BLE_erro=%s\n", PhoneRelay::lastError());
-    const PhoneRelay::Diagnostics ble = PhoneRelay::diagnostics();
-    Serial.printf("[BLE] ligado=%d autenticado=%d subscribed=%d mtu=%u interval_1.25ms=%u latency=%u supervision_10ms=%u tx_phy=%u rx_phy=%u tx_octets=%u rx_octets=%u tx_time=%u rx_time=%u security_rc=%d bond_rc=%d disconnect_reason=%d auth_flags=%d pin_requests=%lu\n",
-                  ble.linked, ble.authenticated, ble.subscribed, ble.mtu, ble.interval1250us, ble.latency,
-                  ble.supervisionTimeout10ms, ble.txPhy, ble.rxPhy, ble.maxTxOctets, ble.maxRxOctets,
-                  ble.maxTxTime, ble.maxRxTime, ble.securityResult, ble.bondResult,
-                  ble.disconnectReason, ble.authenticationFlags, static_cast<unsigned long>(ble.passkeyRequests));
     for (int i = 0; i < notes_.count(); ++i) {
       NoteEntry note; if (!notes_.getAt(i, note)) continue;
       NoteSyncState state; GDriveClient::getNoteSyncState(note.path, state);
@@ -1616,12 +1513,11 @@ void App::diagnosticCommand(const String &command) {
       Serial.println("[Diag] Falha ao invalidar autorizacao do Drive"); return;
     }
     notes_.markDirty();
-    NetworkRoute::finish();
     wifiMgr_.disconnect();
     bool connected = ensureOnline();
     markActivity();
     Serial.printf("[Diag] Pareamento Drive: %s\n", connected && settingsStore_.hasDriveAuth() ? "autorizado" : "pendente");
   } else {
-    Serial.println("[Diag] comandos: status | battery | stayawake 1/0 | wifi | sync | sync-one | repair-drive | benchmark-route auto/wifi/phone | benchmark-playback full/ready");
+    Serial.println("[Diag] comandos: status | battery | stayawake 1/0 | wifi | sync | sync-one | repair-drive");
   }
 }

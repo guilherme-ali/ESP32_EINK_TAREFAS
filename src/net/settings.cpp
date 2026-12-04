@@ -89,16 +89,6 @@ void SettingsStore::load() {
                                   volume < 0.0f ? 0.0f : volume > 100.0f ? 100.0f : volume;
   settings_.wallpaperChoice = (int8_t)prefs.getChar("wallpaper", -1);
   settings_.showTempHumidity = prefs.getBool("showTempHum", true);
-  settings_.bleFallbackEnabled = prefs.getBool("bleFallback", false);
-  settings_.blePasskey = prefs.getUInt("blePin", 0);
-  if (!prefs.isKey("blePin")) {
-#if defined(ARDUINO_ARCH_ESP32)
-    settings_.blePasskey = 100000 + esp_random() % 900000;
-#else
-    settings_.blePasskey = 100000 + static_cast<uint32_t>(random(0, 900000));
-#endif
-    prefs.putUInt("blePin", settings_.blePasskey);
-  }
   settings_.assistantEnabled = prefs.getBool("assistOn", false);
   prefs.getString("assistModel", settings_.assistantModel, sizeof(settings_.assistantModel));
   prefs.getString("assistUrl", settings_.assistantGatewayUrl, sizeof(settings_.assistantGatewayUrl));
@@ -304,22 +294,6 @@ bool SettingsStore::saveWallpaperChoice(int8_t choice) {
 bool SettingsStore::saveShowTempHumidity(bool enabled) {
   settings_.showTempHumidity = enabled;
   prefs.putBool("showTempHum", enabled);
-  return true;
-}
-
-bool SettingsStore::savePhone(bool enabled, uint32_t passkey) {
-  if (passkey > 999999) return false;
-  const bool oldEnabled = settings_.bleFallbackEnabled;
-  const uint32_t oldPin = settings_.blePasskey;
-  if (!persistBool("bleFallback", enabled) ||
-      prefs.putUInt("blePin", passkey) != sizeof(uint32_t) ||
-      prefs.getUInt("blePin", UINT32_MAX) != passkey) {
-    persistBool("bleFallback", oldEnabled);
-    prefs.putUInt("blePin", oldPin);
-    return false;
-  }
-  settings_.bleFallbackEnabled = enabled;
-  settings_.blePasskey = passkey;
   return true;
 }
 

@@ -53,15 +53,6 @@ function Assert-ProjectLayout {
 }
 
 function Invoke-SelectedBuild([string]$Python) {
-    # setup_opus.py otherwise downloads this source archive in the SCons child.
-    $archive = Join-Path $buildRoot 'voice-opus/opus-1.5.2.tar.gz'
-    if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
-        throw "Cache Opus ausente: $archive. Preparacao de dependencias deve ser feita separadamente; sem download automatico."
-    }
-    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne
-        '65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1') {
-        throw 'Cache Opus invalido; build cancelado sem download.'
-    }
     # The installed Core v6 has no offline run flag. Refuse missing packages
     # before its installer runs, and deny network in this Python process.
     $offlineBuild = @'

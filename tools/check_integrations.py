@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Verifica integrações BLE, configurações, voz, gateway e opcionalmente Android."""
+"""Verifica configurações, áudio, voz, gateway e demais integrações do firmware."""
 from pathlib import Path
-import argparse
 import os
 import shutil
 import subprocess
@@ -27,9 +26,6 @@ def run(command, cwd=ROOT):
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--android", action="store_true", help="Inclui assembleDebug, testes e lint Android")
-    args = parser.parse_args()
     cxx = shutil.which(os.environ.get("CXX", r"C:\Strawberry\c\bin\g++.exe" if os.name == "nt" else "g++"))
     if not cxx:
         raise RuntimeError("Compilador C++ host não encontrado")
@@ -42,15 +38,6 @@ def main():
         exe = BUILD / (name + suffix)
         run([cxx, *flags, *extra, *sources, "-o", exe])
         run([exe])
-    suite("relay_protocol_tests", [ROOT / "src/connectivity/relay_protocol.cpp", HOST / "relay_protocol_tests.cpp"])
-    suite("network_route_tests", [ROOT / "src/net/network_client.cpp", ROOT / "src/net/http_client.cpp",
-          HOST / "network_route_tests.cpp"], ["-DARDUINO_ARCH_ESP32", "-ffunction-sections", "-fdata-sections",
-          "-Itest/host/network_route_tests_stubs", "-Itest/host/stubs", "-Wl,--gc-sections"])
-    suite("network_route_tests_host", [HOST / "network_route_tests_host.cpp"],
-          ["-Itest/host/network_route_tests_stubs", "-Itest/host/stubs"])
-    suite("network_route_policy_tests", [ROOT / "src/connectivity/network_route.cpp",
-          HOST / "network_route_policy_tests.cpp"], ["-DARDUINO_ARCH_ESP32", "-ffunction-sections",
-          "-fdata-sections", "-Itest/host/network_route_tests_stubs", "-Itest/host/stubs", "-Wl,--gc-sections"])
     suite("connectivity_settings_tests", [ROOT / "src/net/settings.cpp", HOST / "connectivity_settings_tests.cpp"],
           ["-Itest/host/stubs"])
     suite("audio_codec_volume_tests", [ROOT / "src/audio/codec.cpp", HOST / "audio_codec_volume_tests.cpp", HOST / "fakes.cpp"],
@@ -71,7 +58,6 @@ def main():
     else:
         print("SKIP: validacao offline do kit PowerShell requer pwsh", flush=True)
     run([sys.executable, HOST / "assistant_check.py"])
-    run([sys.executable, HOST / "voice_opus_check.py"])
     benchmark_venv = ROOT / "tools/.venv-benchmark/Scripts/python.exe"
     if benchmark_venv.is_file():
         run([benchmark_venv, ROOT / "tools/benchmark_voice_test.py"])
@@ -88,8 +74,6 @@ def main():
         raise RuntimeError("Node/npm necessário para verificar o gateway")
     for target in ("lint", "test", "build"):
         run([npm, "run", target], ROOT / "gateway")
-    if args.android:
-        run([sys.executable, ROOT / "companion-android/build_android.py", "assembleDebug", "testDebugUnitTest", "lintDebug"])
     run(["git", "-c", "core.safecrlf=false", "diff", "--check"])
     print("Integrações: verificações concluídas.")
 

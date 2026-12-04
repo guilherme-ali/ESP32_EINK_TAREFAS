@@ -4,7 +4,6 @@
 #include <string>
 
 namespace Assistant {
-class PhoneVoice;
 using StopFn = bool (*)(void *);
 class LiveSocket {
 public:
@@ -19,12 +18,6 @@ public:
   WsParser::Event poll(); // Non-blocking, <= 4096 available bytes per call.
   const uint8_t *data() const;
   size_t size() const;
-  bool isPhone() const;
-  bool compressedAudio() const { return mediaBitrate_ > 0; }
-  const char *mediaName() const;
-  uint32_t mediaSentBytes() const;
-  uint32_t mediaReceivedBytes() const;
-  void codecTiming(uint32_t &encodeUs, uint32_t &decodeUs) const;
   uint32_t networkConnectUs() const { return networkConnectUs_; }
   uint32_t wsUpgradeUs() const { return wsUpgradeUs_; }
   const char *error() const;
@@ -33,11 +26,6 @@ public:
 private:
   bool frame(uint8_t opcode, const uint8_t *data, size_t size, uint32_t timeout = 10000);
   NetworkClient client_;
-  PhoneVoice *voice_ = nullptr;
-  uint8_t *storage_;
-  size_t capacity_;
-  int mediaBitrate_ = 0;
-  bool connectMedia(const char *key);
   WsParser parser_;
   StopFn stop_;
   void *context_;

@@ -30,7 +30,6 @@
 #include "net/stt.h"
 #include "net/gdrive.h"
 #include "app/app.h"
-#include "connectivity/network_route.h"
 
 static BoardPower power(PIN_EPD_PWR, PIN_AUDIO_PWR, PIN_VBAT_PWR);
 static Rtc rtc;
@@ -225,7 +224,7 @@ static void drawDrivePairingScreen(const char *userCode, const char *verificatio
 // mas ainda nao autorizou (sem refresh_token salvo) - mostra o codigo
 // de pareamento e espera o usuario aprovar em outro aparelho.
 static void runDrivePairingIfNeeded() {
-  if (!NetworkRoute::online()) return;
+  if (WiFi.status() != WL_CONNECTED) return;
   if (!settingsStore.hasDriveApp() || settingsStore.hasDriveAuth()) return;
 
   g_cancelDrivePairing = false;
@@ -250,8 +249,7 @@ static void runDrivePairingIfNeeded() {
 // checar o pareamento do Drive, do jeito que era feito so no boot antes.
 static bool onConnectRequested() {
   app.prepareMainUi();
-  NetworkRoute::configure(settingsStore.get());
-  bool ok = NetworkRoute::connect(wifiMgr, settingsStore);
+  bool ok = wifiMgr.connect(settingsStore, 15000);
   if (ok) {
     if (wifiMgr.isConnected()) syncRtcFromNtp();
     runDrivePairingIfNeeded();
@@ -261,7 +259,7 @@ static bool onConnectRequested() {
 
 // Callback do worker: não manipula tela/botões nem inicia OAuth interativo.
 static bool onAssistantConnectRequested() {
-  return NetworkRoute::connect(wifiMgr, settingsStore, 15000);
+  return wifiMgr.connect(settingsStore, 15000);
 }
 
 // Callback que o App chama a partir do menu Wi-Fi ("Portal") pra
@@ -358,7 +356,6 @@ static void enterScreensaver() {
   sleepGate.reset();
   buttons.suppressUntilRelease(BtnId::Boot);
   buttons.suppressUntilRelease(BtnId::Pwr);
-  NetworkRoute::finish();
   wifiMgr.disconnect();
   codec.end();
   Serial.println("[Sleep] Preparando repouso; aguardando soltura dos botoes.");
@@ -427,8 +424,7 @@ void setup() {
   if (!storageReady) Serial.println("[Storage] Falha ao montar/preparar notas; sem formatacao automatica.");
   if (!rtc.begin(PIN_I2C_SDA, PIN_I2C_SCL))
     Serial.println("!! AVISO: RTC PCF85063 nao respondeu no I2C.");
-  NetworkRoute::configure(settingsStore.get());
-  // O relógio de sistema também precisa existir quando só houver internet BLE.
+  // O relógio de sistema também precisa existir antes de qualquer conexão.
   // O PCF85063 usa UTC-3 neste firmware; a conversão não muda TZ global.
   RtcDateTime bootTime;
   if (rtc.getDateTime(bootTime) && bootTime.year >= 2024) {

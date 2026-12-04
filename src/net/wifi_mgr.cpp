@@ -313,13 +313,7 @@ void WifiManager::handleRoot() {
               "<input name='drive_secret' type='password'>"
               "<label><input style='width:auto' type='checkbox' name='drive_repair' value='1'> Refazer autorizacao do Drive ao conectar</label>");
 
-  html += F("<input type='hidden' name='connectivity_form' value='1'><h3>Celular por Bluetooth LE</h3>"
-            "<label><input style='width:auto' type='checkbox' name='ble_fallback' value='1'");
-  if (cfg.bleFallbackEnabled) html += F(" checked");
-  html += F("> Usar celular como alternativa ao Wi-Fi</label>"
-            "<p>Instale o app Android IdeiaRec e use Menu &gt; Parear celular no dispositivo.</p>"
-            "<label>PIN de pareamento (6 digitos; vazio mantem)</label>"
-            "<input name='ble_pin' inputmode='numeric' minlength='6' maxlength='6' type='password'>"
+  html += F("<input type='hidden' name='connectivity_form' value='1'>"
             "<h3>Assistente por voz</h3><label><input style='width:auto' type='checkbox' name='assistant_on' value='1'");
   if (cfg.assistantEnabled) html += F(" checked");
   html += F("> Habilitar BOOT segurado para falar</label><label>Modelo Live gratuito</label>"
@@ -372,15 +366,6 @@ void WifiManager::handleSave() {
                             driveSecret.length() > 0 ? driveSecret.c_str() : cfg.driveClientSecret) && ok;
   if (server_.hasArg("drive_repair")) ok = settings_->saveDriveRefreshToken("") && ok;
   if (server_.hasArg("connectivity_form")) {
-    String pin = server_.arg("ble_pin");
-    uint32_t number = cfg.blePasskey;
-    if (pin.length()) {
-      if (pin.length() != 6) { server_.send(400, "text/plain", "PIN precisa ter 6 digitos."); return; }
-      for (size_t i = 0; i < pin.length(); ++i)
-        if (pin[i] < '0' || pin[i] > '9') { server_.send(400, "text/plain", "PIN invalido."); return; }
-      number = static_cast<uint32_t>(pin.toInt());
-    }
-    ok = settings_->savePhone(server_.hasArg("ble_fallback"), number) && ok;
     const String gateway = server_.arg("assistant_gateway");
     String token = server_.arg("assistant_token");
     if (!gateway.length()) token = "";

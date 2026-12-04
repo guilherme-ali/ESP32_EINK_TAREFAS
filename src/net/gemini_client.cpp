@@ -23,14 +23,14 @@ class SessionSocket : public NetworkClient {
 public:
   bool connectWithin(const char *host, uint16_t port, uint32_t timeoutMs) {
     // NetworkClient conserva DNS assíncrono/contextos duráveis e divide o
-    // prazo entre DNS/TCP/TLS/fallback. BLE selecionado não faz DNS local.
+    // prazo entre DNS/TCP/TLS.
     return NetworkClient::connect(host, port, remainingTimeout(timeoutMs));
   }
   void limitWrite(uint32_t milliseconds) {
 #if defined(ARDUINO_ARCH_ESP32)
     // Core 2.0.17: setTimeout(seconds) não atualiza o timeout usado pelo
     // loop send_ssl_data. Limitar o contexto também, inclusive em keep-alive.
-    setWriteTimeoutMs(milliseconds); // em BLE não acessa o contexto mbedTLS
+    setWriteTimeoutMs(milliseconds);
 #else
     (void)milliseconds; // transporte host/mock não possui contexto mbedTLS
 #endif

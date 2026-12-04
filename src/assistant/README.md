@@ -25,15 +25,15 @@ a reprodução têm uso exclusivo do codec durante esse intervalo.
 
 `start` só configura áudio/aloca memória/cria tasks; nenhuma operação de rede
 ocorre na UI. O callback `ConnectFn` roda na task de rede, deve retornar em
-**até 15 s**, e não pode acessar UI ou iniciar pareamento interativo. Ele escolhe
-Wi-Fi/PhoneRelay e informa falha real. Como a assinatura não oferece cancelamento,
+**até 15 s**, e não pode acessar UI ou iniciar pareamento interativo. Ele conecta
+o Wi-Fi e informa falha real. Como a assinatura não oferece cancelamento,
 o módulo não consegue interromper à força um callback externo que nunca retorna.
 
 Dependências de integração fornecidas pelo coordenador:
 
 - `../net/network_client.h`: `NetworkClient`, compatível com `WiFiClientSecure`,
   inclusive os métodos herdados `setTimeout` e `setHandshakeTimeout`. Deve suportar
-  dois canais TLS concomitantes (Live + gateway), também quando usa o relay BLE.
+  dois canais TLS concomitantes (Live + gateway).
 - `Settings`: `assistantEnabled`, `assistantModel`, `assistantGatewayUrl`,
   `assistantGatewayToken`, `assistantTimeZone`, `sttApiKey`,
   `geminiFreeConfirmed`, `micGainDb`, `speakerVolumeDb`.
@@ -145,8 +145,7 @@ encerra a sessão, após drenar o áudio. Turno vazio retorna erro.
 
 Prazos dependem de `NetworkClient.connect/write/read/stop` respeitarem seus
 timeouts; o módulo não elimina uma task enquanto ela está dentro de um driver.
-A conexão direta mantém `setInsecure` da política existente. No transporte BLE,
-a validação TLS pertence ao app PhoneRelay, conforme contrato do coordenador.
+A conexão mantém `setInsecure` da política existente.
 
 ## Gateway, idempotência e cancelamento
 

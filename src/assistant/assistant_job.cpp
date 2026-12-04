@@ -20,7 +20,6 @@ constexpr size_t kCaptureBytes = 16000 * 2 * 30; // immutable prefix, no overwri
 constexpr size_t kOutputBytes = 2 * 1024 * 1024;
 constexpr size_t kMaxAudioBytes = 192 * 1024;
 constexpr size_t kWifiPrebufferBytes = 24000; // 500 ms de PCM mono, 24 kHz/16 bits.
-constexpr size_t kOpusPrebufferBytes = 24000; // 500 ms; BLE negotiates a 7.5 ms connection interval.
 constexpr uint32_t kTurnMs = 180000;
 std::atomic<uint32_t> nextTurnId{1};
 void copyText(char *to, size_t cap, const char *from) {
@@ -43,10 +42,7 @@ struct AssistantJob::Impl {
   std::atomic<size_t> captured{0}, produced{0}, consumed{0};
   std::atomic<bool> released{false}, cancelled{false}, captureDone{false};
   std::atomic<bool> launched{false}, networkDone{false}, workerStop{false}, failed{false};
-  std::atomic<bool> responseReady{false};
   std::atomic<bool> limited{false};
-  std::atomic<bool> bufferedAudio{false};
-  std::atomic<bool> compressedAudio{false};
   std::atomic<uint32_t> rebufferCount{0};
   TaskHandle_t audioHandle = nullptr, networkHandle = nullptr, gatewayHandle = nullptr;
   uint32_t started = 0;
@@ -93,9 +89,6 @@ struct AssistantJob::Impl {
     telemetry.maxBacklogBytes = std::max(telemetry.maxBacklogBytes,
       static_cast<uint32_t>(std::min(value, size_t(UINT32_MAX))));
     portEXIT_CRITICAL(&telemetryMux);
-  }
-  void setRoutePhone(bool value) {
-    portENTER_CRITICAL(&telemetryMux); telemetry.routeKnown = true; telemetry.phoneRoute = value; portEXIT_CRITICAL(&telemetryMux);
   }
   void markRelease(bool physicalButton) {
     portENTER_CRITICAL(&telemetryMux);
@@ -310,29 +303,15 @@ bool AssistantJob::start(const Settings &s, AudioCodec &codec, ConnectFn connect
     portENTER_CRITICAL(&mux_); view_.finished = true; portEXIT_CRITICAL(&mux_); return false;
   }
   status(State::Connecting, "Ouvindo enquanto conecta...");
-  uint32_t networkStack = 16384;
-#if defined(ARDUINO_ARCH_ESP32)
-  const auto media = NetworkRoute::diagnosticMedia();
-  if (NetworkRoute::fallbackEnabled() && media != DiagnosticMedia::Legacy && media != DiagnosticMedia::Pcm &&
-      NetworkRoute::diagnosticRoute() != DiagnosticRoute::WifiOnly) networkStack = 32768;
-#endif
+  constexpr uint32_t networkStack = 16384;
   // All tasks start behind a gate, so handles exist before any task can retire.
-  // Allocate the optional codec stack before small tasks fragment internal RAM.
-  // All tasks still wait at the launch gate; the Wi-Fi task order is unchanged.
   bool ok = true;
-  if (networkStack > 16384)
-    ok = xTaskCreatePinnedToCore(networkTask, "as_live", networkStack, p, 3, &p->networkHandle, 1) == pdPASS;
-  // PCM buffers + the fixed lookahead ring require this reserve in ALL profiles.
+  // PCM buffers + the fixed lookahead ring require this reserve.
   constexpr uint32_t audioStackBytes = 8192;
   if (ok) ok = xTaskCreatePinnedToCore(audioTask, "as_audio", audioStackBytes, p, 5, &p->audioHandle, 0) == pdPASS;
   const uint32_t gatewayStack = p->tools ? 12288 : 3072;
   if (ok) ok = xTaskCreatePinnedToCore(gatewayTask, "as_tools", gatewayStack, p, 2, &p->gatewayHandle, 1) == pdPASS;
-  if (ok && !p->networkHandle) ok = xTaskCreatePinnedToCore(networkTask, "as_live", networkStack, p, 3, &p->networkHandle, 1) == pdPASS;
-#if defined(ARDUINO_ARCH_ESP32)
-  if (networkStack > 16384) Serial.printf("[OpusResources] tasks_ok=%d heap=%u largest=%u stack=%lu\n", ok,
-    heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-    heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), static_cast<unsigned long>(networkStack));
-#endif
+  if (ok) ok = xTaskCreatePinnedToCore(networkTask, "as_live", networkStack, p, 3, &p->networkHandle, 1) == pdPASS;
   if (!ok) {
     p->fail("Falha ao criar tasks do assistente."); p->cancelled = true; p->workerStop = true; p->networkDone = true;
     if (!p->audioHandle) {
@@ -379,7 +358,7 @@ void AssistantJob::reap() {
   view_.capturedMs = static_cast<uint32_t>(p->captured.load() / 32);
   view_.receivedAudioMs = static_cast<uint32_t>(p->produced.load() / 48);
   view_.playedAudioMs = static_cast<uint32_t>(p->consumed.load() / 48);
-  view_.rebufferCount = p->rebufferCount.load(); view_.bufferedAudio = p->bufferedAudio.load();
+  view_.rebufferCount = p->rebufferCount.load();
   view_.telemetry = p->metrics();
   view_.released = p->released.load(); view_.finished = true;
   if (view_.state != State::Failed) {
@@ -414,7 +393,7 @@ bool AssistantJob::snapshot(Snapshot &out) const {
     out.capturedMs = static_cast<uint32_t>(impl_->captured.load() / 32); out.released = impl_->released.load();
     out.receivedAudioMs = static_cast<uint32_t>(impl_->produced.load() / 48);
     out.playedAudioMs = static_cast<uint32_t>(impl_->consumed.load() / 48);
-    out.rebufferCount = impl_->rebufferCount.load(); out.bufferedAudio = impl_->bufferedAudio.load();
+    out.rebufferCount = impl_->rebufferCount.load();
     out.telemetry = impl_->metrics();
   }
   portEXIT_CRITICAL(&mux_); return true;
@@ -522,7 +501,7 @@ void AssistantJob::audioTask(void *ptr) {
     if (!p->captureSession) p->codec->end();
     p->captureDone.store(true, std::memory_order_release);
     p->stamp(&AssistantJob::Telemetry::captureDoneUs);
-    bool playback = false, feeding = false, buffering = false; uint32_t lastWrite = 0;
+    bool playback = false, feeding = false; uint32_t lastWrite = 0;
     SpeechLeveler leveler;
     if (!leveler.configure(24000)) p->fail("Falha ao configurar nivelador de fala.");
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -550,25 +529,17 @@ void AssistantJob::audioTask(void *ptr) {
     };
     while (!Impl::stopped(p)) {
       const bool done = p->networkDone.load(std::memory_order_acquire);
-      const bool responseReady = p->responseReady.load(std::memory_order_acquire);
       size_t c = p->consumed.load(), available = p->produced.load(std::memory_order_acquire) - c;
       if (!available) {
         if (done) break;
         if (feeding) { feeding = false; ++p->rebufferCount; }
       }
-      // BLE nao garante os 48 kB/s do PCM. Prefere fala continua a tocar cada
-      // fragmento assim que chega. Respostas > buffer ainda progridem sem deadlock.
-      const size_t prebuffer = p->bufferedAudio.load() ? kOutputBytes - kMaxAudioBytes :
-                               (p->compressedAudio.load() ? kOpusPrebufferBytes : kWifiPrebufferBytes);
-      const bool readyForBlePlayback = p->bufferedAudio.load() && responseReady && NetworkRoute::diagnosticEarlyPlayback();
-      if (!feeding && !done && !readyForBlePlayback && available < prebuffer) {
-        if (!buffering && p->bufferedAudio.load()) p->owner->status(State::Thinking, "Recebendo resposta pelo celular...");
-        buffering = true;
+      if (!feeding && !done && available < kWifiPrebufferBytes) {
         vTaskDelay(1); continue;
       }
       if (!available) continue;
       if (!feeding && playback) p->owner->status(State::Speaking, "Respondendo...");
-      feeding = true; buffering = false;
+      feeding = true;
       if (!playback) {
         if (!p->codec->preparePlayback(24000, p->playbackVolume, true)) {
           p->fail("Codec recusou reprodução em 24 kHz ou volume."); break;
@@ -673,20 +644,14 @@ void AssistantJob::networkTask(void *ptr) {
     p->stamp(&AssistantJob::Telemetry::routeBeginUs);
     bool ready = !Impl::stopped(p) && p->connect();
     p->stamp(&AssistantJob::Telemetry::routeReadyUs);
-    if (!ready && !Impl::stopped(p)) p->fail("Sem conexão Wi-Fi ou ponte TLS pelo celular.");
+    if (!ready && !Impl::stopped(p)) p->fail("Sem conexão Wi-Fi.");
     if (ready && !Impl::stopped(p)) ready = socket.connect(p->key.c_str());
     if (ready) {
-      p->setRoutePhone(socket.isPhone());
       p->update(&AssistantJob::Telemetry::networkConnectUs, socket.networkConnectUs());
       p->update(&AssistantJob::Telemetry::wsUpgradeUs, socket.wsUpgradeUs());
-      portENTER_CRITICAL(&p->telemetryMux);
-      copyText(p->telemetry.media, sizeof(p->telemetry.media), socket.mediaName());
-      portEXIT_CRITICAL(&p->telemetryMux);
     }
     if (!ready && !Impl::stopped(p)) p->fail(socket.error());
     if (ready && !Impl::stopped(p)) {
-      p->compressedAudio = socket.compressedAudio();
-      p->bufferedAudio = socket.isPhone() && !p->compressedAudio.load();
       std::string json = setupJson(p->model.c_str(), true, p->zone.c_str(), static_cast<int64_t>(time(nullptr)), p->tools);
       ready = socket.send(json); setupBegin = millis();
       if (!ready) p->fail(socket.error());
@@ -706,7 +671,6 @@ void AssistantJob::networkTask(void *ptr) {
           if (socket.size() >= 2 && close && close[0] == 3 && close[1] == 232 &&
               setup && started && ended && sent && complete && response && !toolsPending &&
               p->captureDone.load(std::memory_order_acquire) && sent == p->captured.load() && !socket.inputPending()) {
-            p->responseReady.store(true, std::memory_order_release);
             p->stamp(&AssistantJob::Telemetry::responseReadyUs);
             ready = false;
           } else p->fail(socket.error());
@@ -736,10 +700,7 @@ void AssistantJob::networkTask(void *ptr) {
       size_t available = p->captured.load(std::memory_order_acquire) - sent;
       p->updateMaxBacklog(available);
       if (available >= 2048 || (p->captureDone.load(std::memory_order_acquire) && available)) {
-        // Batch only audio already captured; compressed BLE packs the records
-        // into full relay payloads without waiting for future microphone data.
-        const size_t chunkBytes = p->compressedAudio.load() ? 8192 : 2048;
-        size_t n = std::min(available, chunkBytes);
+        size_t n = std::min(available, size_t(2048));
         p->stamp(&AssistantJob::Telemetry::firstInputUs);
         if (!socket.sendAudio(p->capture + sent, n)) { p->fail(socket.error()); break; }
         sent += n;
@@ -781,7 +742,6 @@ void AssistantJob::networkTask(void *ptr) {
         }
       }
       if (ended && complete && response && !toolsPending && p->work.load() == Impl::Empty && !socket.inputPending()) {
-        p->responseReady.store(true, std::memory_order_release);
         p->stamp(&AssistantJob::Telemetry::responseReadyUs);
         break;
       }
@@ -795,11 +755,6 @@ void AssistantJob::networkTask(void *ptr) {
     if (uint32_t(millis() - p->started) >= kTurnMs && !p->failed.load() && !p->cancelled.load())
       p->fail("Tempo máximo de conversa (180 s) excedido.");
     p->released = true; p->workerStop = true;
-    p->update(&AssistantJob::Telemetry::mediaSentBytes, socket.mediaSentBytes());
-    p->update(&AssistantJob::Telemetry::mediaReceivedBytes, socket.mediaReceivedBytes());
-    uint32_t encodeUs = 0, decodeUs = 0; socket.codecTiming(encodeUs, decodeUs);
-    p->update(&AssistantJob::Telemetry::encodeUs, encodeUs);
-    p->update(&AssistantJob::Telemetry::decodeUs, decodeUs);
 #if defined(ARDUINO_ARCH_ESP32)
     p->update(&AssistantJob::Telemetry::networkStackFreeBytes,
       static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t)));

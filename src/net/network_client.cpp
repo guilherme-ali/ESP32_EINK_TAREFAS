@@ -1,8 +1,6 @@
 #include "network_client.h"
 
 #if defined(ARDUINO_ARCH_ESP32)
-#include "../connectivity/ble_relay.h"
-#include "../connectivity/network_route.h"
 #include <WiFi.h>
 #include <atomic>
 #include <cstring>
@@ -64,34 +62,14 @@ NetworkClient::~NetworkClient() { stop(); }
 int NetworkClient::connect(const char *host, uint16_t port) {
   return connect(host, port, 15000);
 }
+// DNS, TCP e TLS dividem o mesmo prazo; falha fechado se o Wi-Fi caiu.
 int NetworkClient::connect(const char *host, uint16_t port, int32_t timeoutMs) {
   stop();
-  if (!host || !*host || !port || timeoutMs <= 0) return 0;
-  uint32_t budget = static_cast<uint32_t>(timeoutMs), start = millis();
-  if (NetworkRoute::diagnosticRoute() == DiagnosticRoute::PhoneOnly) {
-    if (!NetworkRoute::phoneSelected() && !NetworkRoute::fallbackToPhone(budget)) return 0;
-    return connectPhone(host, port, left(start, budget));
-  }
-  if (NetworkRoute::phoneSelected()) return connectPhone(host, port, budget);
-  if (WiFi.status() == WL_CONNECTED) {
-    // Reserva tempo para pareamento/open; DNS, TCP e TLS dividem o mesmo prazo.
-    uint32_t nativeBudget = NetworkRoute::fallbackEnabled() ? min(budget / 2, uint32_t(5000)) : budget;
-    if (connectDirect(host, port, nativeBudget)) return 1;
-  }
-  WiFiClientSecure::stop();
-  // Somente connect pode trocar rota: ainda não há headers/body de aplicação.
-  uint32_t remaining = left(start, budget);
-  if (NetworkRoute::diagnosticRoute() == DiagnosticRoute::WifiOnly) return 0;
-  if (!remaining || !NetworkRoute::fallbackToPhone(remaining)) return 0;
-  return connectPhone(host, port, left(start, budget));
-}
-int NetworkClient::connectDirect(const char *host, uint16_t port, uint32_t timeoutMs) {
-  stop();
-  if (!host || !*host || !port || !timeoutMs || !sslclient || WiFi.status() != WL_CONNECTED) return 0;
-  uint32_t start = millis();
+  if (!host || !*host || !port || timeoutMs <= 0 || !sslclient || WiFi.status() != WL_CONNECTED) return 0;
+  const uint32_t budget = static_cast<uint32_t>(timeoutMs), start = millis();
   IPAddress address;
-  if (!resolveWithin(host, address, timeoutMs / 3)) return 0;
-  uint32_t remaining = left(start, timeoutMs);
+  if (!resolveWithin(host, address, budget / 3)) return 0;
+  uint32_t remaining = left(start, budget);
   if (remaining < 300) return 0;
   // Core 2.0.17: TCP e handshake são ms distintos. Margem para setup/scheduler.
   int previousTimeout = _timeout;
@@ -102,59 +80,11 @@ int NetworkClient::connectDirect(const char *host, uint16_t port, uint32_t timeo
   int result = WiFiClientSecure::connect(address, port, host, _CA_cert, _cert, _private_key);
   _timeout = previousTimeout;
   sslclient->handshake_timeout = previousHandshake;
-  if (!left(start, timeoutMs)) { stop(); return 0; }
+  if (!left(start, budget)) { stop(); return 0; }
   return result;
 }
-int NetworkClient::connectPhone(const char *host, uint16_t port, uint32_t timeoutMs) {
-  phone_ = true;
-  uint32_t start = millis();
-  if (!timeoutMs || !NetworkRoute::fallbackToPhone(timeoutMs)) return 0;
-  uint32_t remaining = left(start, timeoutMs);
-  if (!remaining) return 0;
-  channel_ = PhoneRelay::open(host, port, remaining); // DNS e TLS somente no Android
-  if (channel_ >= 0 && !left(start, timeoutMs)) {
-    PhoneRelay::close(channel_); channel_ = -1;
-  }
-  return channel_ >= 0;
-}
-int NetworkClient::available() {
-  return phone_ ? (channel_ >= 0 ? PhoneRelay::available(channel_) : 0) : WiFiClientSecure::available();
-}
-int NetworkClient::read() {
-  uint8_t value;
-  int result = read(&value, 1);
-  return result == 1 ? value : -1;
-}
-int NetworkClient::read(uint8_t *buffer, size_t size) {
-  if (!buffer && size) return -1;
-  return phone_ ? (channel_ >= 0 ? PhoneRelay::read(channel_, buffer, size) : -1) :
-                  WiFiClientSecure::read(buffer, size);
-}
-int NetworkClient::peek() {
-  return phone_ ? (channel_ >= 0 ? PhoneRelay::peek(channel_) : -1) : WiFiClientSecure::peek();
-}
-size_t NetworkClient::write(uint8_t value) { return write(&value, 1); }
-size_t NetworkClient::write(const uint8_t *buffer, size_t size) {
-  if (!buffer && size) return 0;
-  // Mesmo um write parcial/interrompido nunca reconecta nem repete o prefixo.
-  return phone_ ? (channel_ >= 0 ? PhoneRelay::write(channel_, buffer, size, writeTimeoutMs_) : 0) :
-                  WiFiClientSecure::write(buffer, size);
-}
-uint8_t NetworkClient::connected() {
-  return phone_ ? channel_ >= 0 && PhoneRelay::connected(channel_) : WiFiClientSecure::connected();
-}
-void NetworkClient::stop() {
-  if (channel_ >= 0) { PhoneRelay::close(channel_); channel_ = -1; }
-  phone_ = false;
-  WiFiClientSecure::stop();
-}
 void NetworkClient::flush() {}
-int NetworkClient::setTimeout(uint32_t seconds) {
-  writeTimeoutMs_ = seconds > UINT32_MAX / 1000 ? UINT32_MAX : seconds * 1000;
-  return phone_ ? 0 : WiFiClientSecure::setTimeout(seconds);
-}
 void NetworkClient::setWriteTimeoutMs(uint32_t milliseconds) {
-  writeTimeoutMs_ = milliseconds;
-  if (!phone_ && sslclient) sslclient->socket_timeout = milliseconds;
+  if (sslclient) sslclient->socket_timeout = milliseconds;
 }
 #endif

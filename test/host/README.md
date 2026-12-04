@@ -3,9 +3,9 @@
 Na raiz do projeto, em PowerShell:
 
 ```powershell
-& "C:\Users\guilh\.platformio\penv\Scripts\python.exe" "tools/check_project.py"
+python "tools/check_project.py"
 # Análise estática adicional, se cppcheck estiver disponível:
-& "C:\Users\guilh\.platformio\penv\Scripts\python.exe" "tools/check_project.py" --cppcheck
+python "tools/check_project.py" --cppcheck
 ```
 
 O checker executa `git diff --check`, compila e executa os testes. Retorna `1`
@@ -69,7 +69,7 @@ Pode executar somente essa suíte com `python tools/check_littlefs_recording.py`
 Para fornecer outra cópia oficial local, inclusive offline:
 
 ```powershell
-& "C:\Users\guilh\.platformio\penv\Scripts\python.exe" "tools/check_project.py" --cjson-dir "C:\caminho\cJSON"
+python "tools/check_project.py" --cjson-dir "C:\caminho\cJSON"
 ```
 
 `--cxx` ou `CXX` substitui o compilador; `CJSON_DIR` substitui a dependência.

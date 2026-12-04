@@ -100,7 +100,6 @@ public:
   void setInsecure() {}
   void setTimeout(unsigned) {}
   void setHandshakeTimeout(unsigned) {}
-  bool isPhone() const;
   int connect(const char *, uint16_t, int32_t);
   size_t write(const uint8_t *, size_t);
   int read();
@@ -112,7 +111,6 @@ class HttpClient {
 public:
   static bool readResponse(NetworkClient &, HttpResponse &, size_t, uint32_t);
 };
-namespace NetworkRoute { bool phoneSelected(); bool diagnosticEarlyPlayback(); }
 namespace AssistantHost {
 extern std::mutex mutex;
 extern std::vector<std::string> jsonSent, requests, hosts;
@@ -128,8 +126,7 @@ extern std::atomic<bool> gatewayBadJson;
 extern std::atomic<bool> redirectForever;
 extern std::atomic<bool> gatewayLoseFirst;
 extern std::string gatewayBody;
-extern std::atomic<bool> phoneRoute, releaseResponseTail, responseHeadRead, fastTaskYield;
-extern std::atomic<bool> earlyPlayback;
+extern std::atomic<bool> releaseResponseTail, responseHeadRead, fastTaskYield;
 extern std::string delayedAfterEnd;
 extern std::atomic<size_t> playbackWriteLimit;
 extern std::atomic<size_t> failPlaybackAfter, pausePlaybackAfter;

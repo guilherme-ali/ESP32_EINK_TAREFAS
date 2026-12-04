@@ -3,7 +3,7 @@
 Firmware para a placa **Waveshare ESP32-S3-ePaper-1.54**, com gravação local
 de notas de voz, transcrição, sincronização com Google Drive e assistente de
 voz. Gravar notas não depende de rede. Os serviços online exigem configuração
-e internet por Wi-Fi direto ou pela ponte BLE do aplicativo Android.
+e internet por Wi-Fi.
 
 Na inatividade, a tela mostra uma ilustração e o dispositivo entra em deep
 sleep. O firmware encerra áudio e conexões, desliga os rails de e-paper/áudio
@@ -29,12 +29,11 @@ A pinagem completa está em `src/config/pins.h`.
 
 ## Funcionalidades
 
-### Celular BLE e assistente de voz
+### Assistente de voz
 
 - **BOOT curto** continua gravando notas; **BOOT segurado**, na tela inicial,
   captura uma pergunta para a IA e responde por voz quando soltar.
-- Wi-Fi direto tem prioridade. O aplicativo Android **IdeiaRec** fornece uma
-  ponte TLS por BLE usando a conexão do telefone, sem ativar hotspot.
+- A conexão é feita somente por Wi-Fi.
 - Gateway Google Apps Script permite consultar/editar o vault Obsidian no
   GitHub e criar eventos/lembretes no Google Agenda, inclusive em Wi-Fi sem celular.
 - **Enviar ao Obsidian**, no detalhe de uma nota, exporta seu Markdown/transcrição
@@ -42,8 +41,8 @@ A pinagem completa está em `src/config/pins.h`.
 - Pesquisa web opcional com grounding e fontes, em provedor gratuito configurado.
 
 Configuração, limites e validação física: [docs/ASSISTENTE_CELULAR.md](docs/ASSISTENTE_CELULAR.md).
-Aplicativo: `companion-android/`; ferramentas: `gateway/`. As novas funções são
-habilitadas pela configuração; instalação, pareamento e autorizações são iniciais.
+Ferramentas: `gateway/`. As novas funções são habilitadas pela configuração;
+autorizações são iniciais.
 
 - Gravação de voz em WAV PCM 16-bit mono, sem compressão, com taxas de
   8, 16, 32, 44,1 e 48 kHz
@@ -158,7 +157,7 @@ Campos de transcrição e política de modelos, conforme
   explicitamente configurado e confirmação de acesso gratuito. A lista atual
   aceita `gemini-3.1-flash-live-preview` e `gemini-3.8-live`; esses modelos são
   distintos dos modelos de transcrição/Markdown. Consulte o
-  [guia do assistente e celular](docs/ASSISTENTE_CELULAR.md) para BLE, gateway
+  [guia do assistente](docs/ASSISTENTE_CELULAR.md) para gateway
   e autorizações.
 
 ## Estrutura do projeto
@@ -178,7 +177,6 @@ src/
   storage/notes.{h,cpp}  listagem e nomeação das notas em /notes/
   storage/note_files.*   WAV canônico, payload PCM e backend LittleFS
   assistant/            PTT, protocolo Live, reprodução e exportação
-  connectivity/         seleção de rota e ponte BLE
   sync/                 worker de sincronização, progresso e telemetria
   net/                  settings (NVS), portal Wi-Fi, cliente de
                          transcrição e cliente do Google Drive
@@ -187,7 +185,6 @@ lib/es8311/             driver do codec, com tabela de clock portada
 tools/img2header.py     converte uma imagem em bitmap 1bpp para a
                          tela de descanso (dithering Floyd-Steinberg)
 tools/power_test.ps1     ajuda, build por perfil e atualização app-only
-companion-android/      aplicativo IdeiaRec para a ponte BLE
 gateway/                ferramentas Google Apps Script e integrações
 ```
 
@@ -217,7 +214,7 @@ o layout atual; não altere o caminho sem revisar também a ferramenta.
 Use `tools/power_test.ps1` em PowerShell 7. Sem argumentos, ele só mostra
 **Help**, sem Python, build ou hardware. `Build` compila apenas o perfil
 selecionado; `Flash` exige porta explícita, recompila esse perfil e só prossegue
-após sucesso. O script requer dependências já instaladas e cache Opus validado;
+após sucesso. O script requer dependências já instaladas;
 não instala nem baixa dependências. Não execute junto com outros builds/runners.
 
 ```powershell
@@ -374,8 +371,6 @@ uma implementação futura de microSD ou compressão.
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/check_project.py" --cppcheck
 & "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/check_integrations.py"
-# Opcional: inclui build, testes e lint do aplicativo Android.
-& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/check_integrations.py" --android
 & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -e esp32-s3-devkitc-1 -e battery
 ```
 

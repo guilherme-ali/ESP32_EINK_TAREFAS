@@ -37,8 +37,7 @@ std::atomic<bool> gatewayBadJson{false};
 std::atomic<bool> redirectForever{false};
 std::atomic<bool> gatewayLoseFirst{false};
 std::string gatewayBody;
-std::atomic<bool> phoneRoute{false}, releaseResponseTail{false}, responseHeadRead{false}, fastTaskYield{false};
-std::atomic<bool> earlyPlayback{true};
+std::atomic<bool> releaseResponseTail{false}, responseHeadRead{false}, fastTaskYield{false};
 std::string delayedAfterEnd;
 std::atomic<size_t> playbackWriteLimit{3};
 std::atomic<unsigned> closeDelayMs{0};
@@ -67,8 +66,7 @@ void reset() {
   failRead = failWrite = wrongAccept = networkUnavailable = gatewayBadJson = redirectForever = gatewayLoseFirst = false;
   gatewayBody.clear();
   timeOffset = 0; gatewayDelay = 0; redirectUrl.clear(); afterSetup.clear(); afterToolResponse.clear();
-  phoneRoute = releaseResponseTail = responseHeadRead = fastTaskYield = false;
-  earlyPlayback = true;
+  releaseResponseTail = responseHeadRead = fastTaskYield = false;
   delayedAfterEnd.clear(); playbackWriteLimit = 3; closeDelayMs = 0;
   closingSocket = writeDuringClose = false;
   sessionPrefix.clear(); sessionTail.clear();
@@ -87,9 +85,6 @@ void reset() {
 std::vector<std::string> messages() { std::lock_guard<std::mutex> lock(mutex); return jsonSent; }
 bool connectCallback() { callbackEntered = true; sleep(connectDelay.load()); callbackExit = true; return !networkUnavailable; }
 } // namespace AssistantHost
-namespace NetworkRoute { bool phoneSelected() { return AssistantHost::phoneRoute.load(); } }
-namespace NetworkRoute { bool diagnosticEarlyPlayback() { return AssistantHost::earlyPlayback.load(); } }
-bool NetworkClient::isPhone() const { return AssistantHost::phoneRoute.load(); }
 
 struct AssistantHostTask {
   std::thread thread;
