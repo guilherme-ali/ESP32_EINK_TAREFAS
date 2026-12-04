@@ -39,6 +39,7 @@ def main():
         run([exe])
 
     suite("todo_store_tests", [ROOT / "src/todo/todo_store.cpp", HOST / "todo_store_tests.cpp"])
+    suite("refresh_policy_tests", [ROOT / "src/todo/refresh_policy.cpp", HOST / "refresh_policy_tests.cpp"])
     run(["git", "-c", "core.safecrlf=false", "diff", "--check", "--", "src/todo", "test/host/todo_*"])
     print("Todo: testes e verificações concluídos.")
 
