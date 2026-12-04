@@ -19,7 +19,7 @@ public:
   bool connect(SettingsStore &settings, uint32_t timeoutMs = 12000);
   void disconnect(); // desliga o radio (WIFI_OFF)
 
-  // Sobe um Access Point proprio ("IdeiaRec-XXXX") com portal web em
+  // Sobe um Access Point proprio ("Tarefas-XXXX") com portal web em
   // 192.168.4.1 para configurar Wi-Fi/STT/Drive sem o teclado na tela.
   // Quem chama e responsavel pelo loop() e por decidir quando sair
   // (ver onPortalRequested() em main.cpp).

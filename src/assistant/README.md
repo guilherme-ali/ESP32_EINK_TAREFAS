@@ -93,8 +93,8 @@ já liberados. `snapshot`/`active` também fazem essa coleta, sem esperar rede.
 
 É obrigatório configurar explicitamente um destes candidatos:
 
-- `gemini-3.8-live`;
-- `gemini-3.1-flash-live-preview`.
+- `gemini-4-live` (padrão);
+- `gemini-3.8-live` (reserva).
 
 O prefixo `models/` é aceito, mas não obrigatório na configuração. A allowlist
 é deliberadamente exata; não há discovery, seleção automática, REST/STT como

@@ -89,7 +89,8 @@ static Json json(const std::string &s) { return parseJson(s.data(), s.size()); }
 static void jsonTests() {
   CHECK(!allowedModel("", true)); CHECK(!allowedModel("gemini-3.8-flash", true));
   CHECK(!allowedModel("gemini-3.8-live", false)); CHECK(!allowedModel("gemini-3.8-live-extended-thinking", true));
-  CHECK(allowedModel("models/gemini-3.8-live", true)); CHECK(allowedModel("gemini-3.1-flash-live-preview", true));
+  CHECK(allowedModel("models/gemini-3.8-live", true)); CHECK(allowedModel("gemini-4-live", true));
+  CHECK(!allowedModel("gemini-3.1-flash-live-preview", true));
   CHECK(setupJson("gemini-3.8-live", false, "America/Sao_Paulo", 0, true).empty());
   CHECK(setupJson("gemini-3.8-live", true, "bad\nzone", 0, true).empty());
   auto setup = json(setupJson("gemini-3.8-live", true, "America/Sao_Paulo", 0, true)); CHECK(bool(setup));
@@ -101,10 +102,15 @@ static void jsonTests() {
   std::string text = printJson(field(s, "systemInstruction"));
   CHECK(text.find("relógio inválido") != std::string::npos); CHECK(text.find("use web_search") != std::string::npos);
   CHECK(text.find("TOOL_DISABLED") != std::string::npos);
-  setup = json(setupJson("gemini-3.1-flash-live-preview", true, "America/Sao_Paulo", 1792108800, true));
+  setup = json(setupJson("gemini-4-live", true, "America/Sao_Paulo", 1792108800, true));
   s = field(setup.get(), "setup"); text = printJson(field(s, "systemInstruction"));
   CHECK(text.find("2026-") != std::string::npos && text.find("America/Sao_Paulo") != std::string::npos);
-  CHECK(printJson(field(s, "tools")).find("BLOCKING") == std::string::npos);
+  CHECK(printJson(field(s, "tools")).find("BLOCKING") != std::string::npos);
+  for (const char *m : {"gemini-4-live", "gemini-3.8-live"}) {
+    auto j = json(setupJson(m, true, "America/Sao_Paulo", 0, true));
+    CHECK(printJson(field(field(j.get(), "setup"), "tools")).find("BLOCKING") != std::string::npos);
+    CHECK(printJson(j.get()).find("thinking") == std::string::npos);
+  }
   auto start = json(activityJson(true)), end = json(activityJson(false));
   CHECK(cJSON_IsObject(field(field(start.get(), "realtimeInput"), "activityStart")));
   CHECK(cJSON_IsObject(field(field(end.get(), "realtimeInput"), "activityEnd")));

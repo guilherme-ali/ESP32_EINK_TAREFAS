@@ -13,13 +13,16 @@ int main() {
   SettingsStore first;
   assert(first.begin());
   assert(!first.get().assistantEnabled);
+  assert(!strcmp(first.get().assistantModel, "gemini-4-live"));
+  assert(first.get().refreshMinutes == 30 && first.get().fetchMinutes == 120);
+  assert(first.get().activeStartHour == 7 && first.get().activeEndHour == 23);
   ++passed;
   Host::rebootNvs();
   SettingsStore restarted;
   assert(restarted.begin());
   const char *url = "https://script.google.com/macros/s/deployment_123/exec";
   const std::string token(64, 's');
-  assert(restarted.saveAssistant(true, "gemini-3.1-flash-live-preview", url, token.c_str(), "America/Sao_Paulo"));
+  assert(restarted.saveAssistant(true, "gemini-4-live", url, token.c_str(), "America/Sao_Paulo"));
   Host::rebootNvs();
   SettingsStore stored;
   assert(stored.begin() && stored.get().assistantEnabled);
@@ -30,14 +33,14 @@ int main() {
     assert(!stored.saveAssistant(true, bad, url, token.c_str(), "America/Sao_Paulo"));
   for (const char *bad : {"http://script.google.com/macros/s/d/exec", "https://evil.example/exec",
                          "https://script.google.com/macros/s/d/exec?token=x"})
-    assert(!stored.saveAssistant(true, "gemini-3.1-flash-live-preview", bad, token.c_str(), "America/Sao_Paulo"));
+    assert(!stored.saveAssistant(true, "gemini-4-live", bad, token.c_str(), "America/Sao_Paulo"));
   assert(!stored.saveAssistant(true, "gemini-3.1-flash-live-preview", url, "short", "America/Sao_Paulo"));
-  assert(!stored.saveAssistant(true, "gemini-3.1-flash-live-preview", url, token.c_str(), "America/Sao Paulo"));
+  assert(!stored.saveAssistant(true, "gemini-4-live", url, token.c_str(), "America/Sao Paulo"));
   ++passed;
   Host::failPuts.insert("cfg/assistZone");
   assert(!stored.saveAssistant(false, "gemini-3.8-live", "", "", "UTC"));
   assert(stored.get().assistantEnabled && !strcmp(stored.get().assistantGatewayUrl, url));
-  assert(std::get<std::string>(Host::nvs["cfg"]["assistModel"]) == "gemini-3.1-flash-live-preview");
+  assert(std::get<std::string>(Host::nvs["cfg"]["assistModel"]) == "gemini-4-live");
   assert(std::get<std::string>(Host::nvs["cfg"]["assistToken"]) == token);
   Host::failPuts.clear();
   ++passed;
@@ -115,5 +118,36 @@ int main() {
     assert(std::isnan(test.raw) ? std::isnan(raw) : raw == test.raw);
   }
   ++passed;
-  std::cout << "Connectivity settings: " << passed << "/11 grupos OK\n";
+  {
+    Host::resetNvs();
+    SettingsStore m;
+    assert(m.begin());
+    assert(m.saveAssistant(true, "gemini-4-live", url, token.c_str(), "America/Sao_Paulo"));
+    assert(m.saveAssistant(true, "models/gemini-3.8-live", url, token.c_str(), "America/Sao_Paulo"));
+    assert(!m.saveAssistant(true, "gemini-3.1-flash-live-preview", url, token.c_str(), "America/Sao_Paulo"));
+    assert(m.saveRefresh(30, 120, 7, 23) && m.get().fetchMinutes == 120);
+    assert(m.saveRefresh(10, 10, 0, 24) && m.saveRefresh(240, 1440, 0, 1));
+    assert(!m.saveRefresh(5, 120, 7, 23) && !m.saveRefresh(241, 1440, 7, 23));
+    assert(!m.saveRefresh(60, 30, 7, 23) && !m.saveRefresh(30, 1441, 7, 23));
+    assert(!m.saveRefresh(30, 120, 23, 7) && !m.saveRefresh(30, 120, 7, 25) && !m.saveRefresh(30, 120, 7, 7));
+    assert(m.get().refreshMinutes == 240 && m.get().activeEndHour == 1);
+    assert(m.saveRefresh(45, 90, 6, 22));
+    assert(std::get<uint16_t>(Host::nvs["cfg"]["refreshMin"]) == 45);
+    assert(std::get<uint16_t>(Host::nvs["cfg"]["fetchMin"]) == 90);
+    assert(std::get<uint8_t>(Host::nvs["cfg"]["activeStart"]) == 6);
+    assert(std::get<uint8_t>(Host::nvs["cfg"]["activeEnd"]) == 22);
+    Host::rebootNvs();
+    SettingsStore r;
+    assert(r.begin() && r.get().refreshMinutes == 45 && r.get().activeEndHour == 22);
+    assert(m.saveFreeConfirmed(true) && m.get().geminiFreeConfirmed);
+    assert(std::get<uint8_t>(Host::nvs["cfg"]["freeConfirmed"]) == 1);
+    assert(m.saveGeminiKey("outra") && !m.get().geminiFreeConfirmed);
+    assert(!strcmp(m.get().sttApiKey, "outra"));
+    assert(std::get<std::string>(Host::nvs["cfg"]["sttApiKey"]) == "outra");
+    assert(std::get<uint8_t>(Host::nvs["cfg"]["freeConfirmed"]) == 0);
+    assert(m.saveMicGain(12.0f) && m.get().micGainDb == 12.0f);
+    assert(std::get<float>(Host::nvs["cfg"]["micGain"]) == 12.0f);
+    ++passed;
+  }
+  std::cout << "Connectivity settings: " << passed << "/12 grupos OK\n";
 }

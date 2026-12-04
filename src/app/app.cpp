@@ -92,7 +92,7 @@ bool App::prepareWakeCapture() {
   capturePending_ = true;
   feedbackRestorePending_ = false;
   const Settings &cfg = settingsStore_.get();
-  captureFailed_ = !capture_.start(codec_, std::max<uint32_t>(cfg.audioSampleRateHz, 16000), cfg.micGainDb);
+  captureFailed_ = !capture_.start(codec_, 16000, cfg.micGainDb);
   if (!captureFailed_) feedback_.request(ListeningFeedback::State::Listening);
   return !captureFailed_;
 }
@@ -331,7 +331,7 @@ void App::probeAssistantModels(bool configure) {
     Serial.println("[Assistant] Sem internet para consultar modelos Live."); wifiMgr_.disconnect(); return;
   }
   const char *selected = nullptr;
-  for (const char *candidate : {"gemini-3.8-live", "gemini-3.1-flash-live-preview"}) {
+  for (const char *candidate : {"gemini-4-live", "gemini-3.8-live"}) {
     const bool available = ModelProbe::liveModelAvailable(cfg.sttApiKey, candidate, 10000);
     Serial.printf("[AssistantModel] %s disponivel=%d\n", candidate, available);
     if (available && !selected) selected = candidate;
@@ -477,7 +477,7 @@ void App::onButtonSettings(BtnId id, BtnAction action) {
   switch (settingsSel_) {
     case kSetMicGain: {
       int idx = cycleIndex(kMicGains, kMicGainCount, cfg.micGainDb);
-      settingsStore_.saveAudio(cfg.audioSampleRateHz, kMicGains[idx]);
+      settingsStore_.saveMicGain(kMicGains[idx]);
       break;
     }
     case kSetVolume: {
@@ -740,8 +740,8 @@ void App::diagnosticCommand(const String &command) {
     const Settings &cfg = settingsStore_.get();
     Serial.printf("[Jobs] screen=%d capture_pending=%d capture_active=%d assistant_active=%d\n",
                   (int)screen_, capturePending_, capture_.active(), assistantJob_.active());
-    Serial.printf("[PowerConfig] sample_rate=%lu mic_gain_db=%.1f volume_percent=%.1f timeout_sec=%u\n",
-                  (unsigned long)cfg.audioSampleRateHz, cfg.micGainDb, cfg.speakerVolumePercent,
+    Serial.printf("[PowerConfig] mic_gain_db=%.1f volume_percent=%.1f timeout_sec=%u\n",
+                  cfg.micGainDb, cfg.speakerVolumePercent,
                   cfg.screensaverTimeoutSec);
     Serial.printf("[Status] gratuito_confirmado=%d psram=%u\n", cfg.geminiFreeConfirmed, ESP.getFreePsram());
     Serial.printf("[Status] rota=%s assistente=%d live=%s gateway=%d heap=%u\n",

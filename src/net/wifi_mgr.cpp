@@ -174,7 +174,7 @@ void WifiManager::startApPortal(SettingsStore &settings) {
   uint8_t mac[6];
   WiFi.macAddress(mac);
   char name[24];
-  snprintf(name, sizeof(name), "IdeiaRec-%02X%02X", mac[4], mac[5]);
+  snprintf(name, sizeof(name), "Tarefas-%02X%02X", mac[4], mac[5]);
   apName_ = name;
 
   WiFi.mode(WIFI_AP);
@@ -208,10 +208,10 @@ void WifiManager::handleRoot() {
   const Settings &cfg = settings_->get();
 
   String html;
-  html.reserve(1800);
+  html.reserve(4096);
   html += F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
              "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-             "<title>Gravador de Ideias - Config</title><style>"
+             "<title>Painel de Tarefas - Config</title><style>"
              "body{font-family:sans-serif;max-width:380px;margin:24px auto;padding:0 12px}"
              "input{width:100%;padding:8px;margin:6px 0 14px;box-sizing:border-box}"
              "button{width:100%;padding:10px;background:#222;color:#fff;border:0;border-radius:4px}"
@@ -233,62 +233,79 @@ void WifiManager::handleRoot() {
              "<label>Senha (deixe em branco p/ manter, se ja existir)</label>"
              "<input name='pass' type='password'>");
 
-  html += F("<h3>Transcricao (STT)</h3>"
-             "<label>Endpoint (URL da API)</label><input name='stt_endpoint' value='");
-  html += cfg.sttEndpoint;
-  html += F("'><label>Modelo</label><input name='stt_model' value='");
-  html += cfg.sttModel;
-  html += F("'><label>Modelo do Markdown</label><input name='summary_model' value='");
-  html += cfg.summaryModel;
-  html += F("'><label><input style='width:auto' type='checkbox' name='ai_auto' value='1'");
-  if (cfg.sttAutoModel) html += F(" checked");
-  html += F("> Escolha automatica: Transcribe / Flash / Flash-Lite</label>"
-            "<p>Transcricao: 3.5 Transcribe, 3.8 Flash, 3.5 Flash-Lite. Markdown: 3.8 Flash, 3.5 Flash-Lite.</p>"
+  html += F("<input type='hidden' name='connectivity_form' value='1'>"
+            "<h3>Gemini</h3>"
+            "<label>Chave Gemini (deixe em branco p/ manter)</label>"
+            "<input name='gemini_key' type='password'>"
             "<label><input style='width:auto' type='checkbox' name='free_confirmed' value='1'");
   if (cfg.geminiFreeConfirmed) html += F(" checked");
-  html += F("> Confirmo que esta chave pertence a projeto gratuito, sem faturamento pago</label>"
-            "<p>A API nao informa o plano de faturamento pela lista de modelos. Quando a cota acabar, a nota fica pendente.</p>"
-            "<label>API key (deixe em branco p/ manter)</label>"
-              "<input name='stt_key' type='password'>");
+  html += F("> Confirmo que esta chave pertence a projeto gratuito, sem faturamento pago. "
+            "Na camada gratuita, o Google pode usar o conteúdo para melhorar os produtos.</label>");
 
-  html += F("<h3>Google Drive</h3>"
-             "<label>Client ID</label><input name='drive_id' value='");
-  html += cfg.driveClientId;
-  html += F("'><label>Client secret (deixe em branco p/ manter)</label>"
-              "<input name='drive_secret' type='password'>"
-              "<label><input style='width:auto' type='checkbox' name='drive_repair' value='1'> Refazer autorizacao do Drive ao conectar</label>");
-
-  html += F("<input type='hidden' name='connectivity_form' value='1'>"
-            "<h3>Assistente por voz</h3><label><input style='width:auto' type='checkbox' name='assistant_on' value='1'");
+  html += F("<h3>Assistente por voz</h3><label><input style='width:auto' type='checkbox' name='assistant_on' value='1'");
   if (cfg.assistantEnabled) html += F(" checked");
   html += F("> Habilitar BOOT segurado para falar</label><label>Modelo Live gratuito</label>"
-            "<input name='assistant_model' placeholder='gemini-3.1-flash-live-preview' value='");
+            "<input name='assistant_model' placeholder='gemini-4-live' value='");
   html += htmlValue(cfg.assistantModel);
-  html += F("'><p>Permitidos: gemini-3.1-flash-live-preview e gemini-3.8-live. "
-            "Usa a chave STT e a confirmacao de projeto gratuito acima. Sem fallback pago.</p>"
+  html += F("'><p>Permitidos: gemini-4-live (padrão) e gemini-3.8-live. Sem fallback pago.</p>"
             "<label>Gateway Apps Script (/exec, opcional)</label><input name='assistant_gateway' value='");
   html += htmlValue(cfg.assistantGatewayUrl);
   html += F("'><label>Token do gateway (32-128 caracteres; vazio mantem)</label>"
             "<input name='assistant_token' type='password'><label>Fuso IANA</label>"
             "<input name='assistant_zone' value='");
   html += htmlValue(cfg.assistantTimeZone);
-  html += F("'><p>Gateway habilita consulta/edicao de Markdown no GitHub e Google Agenda. "
-            "O app Android nao precisa estar perto quando houver Wi-Fi.</p>"
-            "<button type='submit'>Salvar</button></form></body></html>");
+  html += F("'>");
+
+  html += F("<h3>Atualização da tela</h3>"
+            "<label>Atualizar a tela a cada (minutos, 10-240)</label>"
+            "<input name='refresh_min' type='number' min='10' max='240' value='");
+  html += String(cfg.refreshMinutes);
+  html += F("'><label>Buscar dados a cada (minutos, até 1440)</label>"
+            "<input name='fetch_min' type='number' min='10' max='1440' value='");
+  html += String(cfg.fetchMinutes);
+  html += F("'><label>Início do horário ativo (hora, 0-23)</label>"
+            "<input name='active_start' type='number' min='0' max='23' value='");
+  html += String(cfg.activeStartHour);
+  html += F("'><label>Fim do horário ativo (hora, 1-24)</label>"
+            "<input name='active_end' type='number' min='1' max='24' value='");
+  html += String(cfg.activeEndHour);
+  html += F("'><button type='submit'>Salvar</button></form></body></html>");
 
   server_.send(200, "text/html", html);
+}
+
+// Le um inteiro decimal puro; campo ausente ou vazio devolve o padrao.
+static bool parseUintArg(const String &text, long fallback, long &out) {
+  if (!text.length()) { out = fallback; return true; }
+  if (text.length() > 5) return false;
+  for (size_t i = 0; i < text.length(); i++)
+    if (text[i] < '0' || text[i] > '9') return false;
+  out = text.toInt();
+  return true;
 }
 
 void WifiManager::handleSave() {
   String ssid = server_.arg("ssid");
   String pass = server_.arg("pass");
-  String sttEndpoint = server_.arg("stt_endpoint");
-  String sttModel = server_.arg("stt_model");
-  String sttKey = server_.arg("stt_key");
-  String driveId = server_.arg("drive_id");
-  String driveSecret = server_.arg("drive_secret");
+  String geminiKey = server_.arg("gemini_key");
+  geminiKey.trim();
 
   Settings &cfg = settings_->get();
+  long refresh = cfg.refreshMinutes, fetch = cfg.fetchMinutes;
+  long start = cfg.activeStartHour, end = cfg.activeEndHour;
+  if (server_.hasArg("connectivity_form")) {
+    if (!parseUintArg(server_.arg("refresh_min"), refresh, refresh) ||
+        !parseUintArg(server_.arg("fetch_min"), fetch, fetch) ||
+        !parseUintArg(server_.arg("active_start"), start, start) ||
+        !parseUintArg(server_.arg("active_end"), end, end) ||
+        refresh < 10 || refresh > 240 || fetch < refresh || fetch > 1440 ||
+        start < 0 || start >= end || end > 24) {
+      server_.send(400, "text/plain",
+                   "Atualizacao invalida: tela 10-240 min, busca entre a tela e 1440 min, "
+                   "inicio menor que o fim (0-24).");
+      return;
+    }
+  }
   if (ssid.length() > 0) {
     String finalPass = pass;
     if (finalPass.length() == 0) {
@@ -301,22 +318,17 @@ void WifiManager::handleSave() {
     }
     settings_->saveWifiNetwork(ssid.c_str(), finalPass.c_str());
   }
-  String summaryModel = server_.arg("summary_model");
-  if (!summaryModel.length()) summaryModel = cfg.summaryModel;
-  bool ok = settings_->saveStt(sttEndpoint.c_str(), sttModel.c_str(),
-                       sttKey.length() > 0 ? sttKey.c_str() : cfg.sttApiKey);
-  ok = settings_->saveAiPolicy(server_.hasArg("ai_auto"), summaryModel.c_str(),
-                               server_.hasArg("free_confirmed")) && ok;
-  ok = settings_->saveDriveApp(driveId.c_str(),
-                            driveSecret.length() > 0 ? driveSecret.c_str() : cfg.driveClientSecret) && ok;
-  if (server_.hasArg("drive_repair")) ok = settings_->saveDriveRefreshToken("") && ok;
+  bool ok = true;
+  if (geminiKey.length() > 0) ok = settings_->saveGeminiKey(geminiKey.c_str());
   if (server_.hasArg("connectivity_form")) {
+    ok = settings_->saveFreeConfirmed(server_.hasArg("free_confirmed")) && ok;
     const String gateway = server_.arg("assistant_gateway");
     String token = server_.arg("assistant_token");
     if (!gateway.length()) token = "";
     else if (!token.length()) token = cfg.assistantGatewayToken;
     ok = settings_->saveAssistant(server_.hasArg("assistant_on"), server_.arg("assistant_model").c_str(),
                                   gateway.c_str(), token.c_str(), server_.arg("assistant_zone").c_str()) && ok;
+    ok = settings_->saveRefresh((uint16_t)refresh, (uint16_t)fetch, (uint8_t)start, (uint8_t)end) && ok;
   }
   if (!ok) { server_.send(400, "text/plain", "Configuracao invalida ou nao foi possivel salvar."); return; }
 

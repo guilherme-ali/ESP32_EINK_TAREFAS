@@ -60,9 +60,9 @@ std::string printJson(const cJSON *p) {
 bool allowedModel(const char *p, bool confirmed) {
   if (!confirmed || !p) return false;
   if (!strncmp(p, "models/", 7)) p += 7;
-  // Verified in official pricing 2026-10-16. Extended-thinking needs a different
+  // Default gemini-4-live, reserve gemini-3.8-live. Extended-thinking needs a different
   // turn lifecycle; unknown models are refused, never discovered/fallen back to.
-  return !strcmp(p, "gemini-3.8-live") || !strcmp(p, "gemini-3.1-flash-live-preview");
+  return !strcmp(p, "gemini-4-live") || !strcmp(p, "gemini-3.8-live");
 }
 static bool put(cJSON *p, const char *key, cJSON *value) {
   if (!value) return false;
@@ -114,9 +114,9 @@ std::string setupJson(const char *model, bool confirmed, const char *zone, int64
     Json schema = parseJson(kToolSchema, strlen(kToolSchema));
     Json list(cJSON_CreateArray(), cJSON_Delete);
     if (!schema || !list) return "";
-    // 3.8 Live supports explicit blocking mode. Preserve the literal gateway
-    // schema and annotate a runtime copy, avoiding speech before tool results.
-    if (full == "models/gemini-3.8-live") {
+    // Both allowed models support explicit blocking mode. Preserve the literal
+    // gateway schema and annotate a runtime copy, avoiding speech before tool results.
+    {
       cJSON *f = cJSON_GetObjectItemCaseSensitive(schema.get(), "functionDeclarations");
       for (cJSON *p = f ? f->child : nullptr; p; p = p->next)
         if (!put(p, "behavior", cJSON_CreateString("BLOCKING"))) return "";
