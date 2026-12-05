@@ -36,7 +36,7 @@ Dependências de integração fornecidas pelo coordenador:
   dois canais TLS concomitantes (Live + gateway).
 - `Settings`: `assistantEnabled`, `assistantModel`, `assistantGatewayUrl`,
   `assistantGatewayToken`, `assistantTimeZone`, `sttApiKey`,
-  `geminiFreeConfirmed`, `micGainDb`, `speakerVolumeDb`.
+  `geminiFreeConfirmed`, `micGainDb`, `speakerVolumePercent`.
 - `HttpClient::readResponse(NetworkClient&, ...)` com limite explícito de corpo.
 - `AudioCodec` existente: estéreo PCM16, leitura/escrita parcial e timeout.
 
@@ -91,14 +91,18 @@ já liberados. `snapshot`/`active` também fazem essa coleta, sem esperar rede.
 
 ## Modelo e política gratuita
 
-É obrigatório configurar explicitamente um destes candidatos:
+Só estes dois modelos são aceitos:
 
-- `gemini-4-live` (padrão);
-- `gemini-3.8-live` (reserva).
+- `gemini-4-live` (padrão; é o valor inicial de `assistantModel`);
+- `gemini-3.8-live` (reserva, escolhida à mão no portal).
 
-O prefixo `models/` é aceito, mas não obrigatório na configuração. A allowlist
-é deliberadamente exata; não há discovery, seleção automática, REST/STT como
-fallback ou tentativa em modelo pago. Modelos desconhecidos, o modelo vazio e
+O `gemini-3.1-flash-live-preview`, aceito pelo firmware antigo, foi retirado. O
+prefixo `models/` é aceito, mas não obrigatório na configuração. A allowlist
+é deliberadamente exata; a sessão não faz discovery, seleção automática, REST como
+fallback ou tentativa em modelo pago (os comandos de diagnóstico
+`assistant-models` e `assistant-enable` do console USB consultam
+`GET /v1beta/models/<modelo>` e escolhem o primeiro disponível, só quando pedidos).
+Modelos desconhecidos, o modelo vazio e
 `geminiFreeConfirmed=false` são recusados antes de criar tasks ou conectar.
 `gemini-3.8-live-extended-thinking` é recusado porque tem ciclo de turnos e
 ferramentas diferente. A confirmação local não consulta faturamento/cota nem
@@ -111,9 +115,25 @@ e 2100-01-01; envia UTC e o fuso IANA configurado, sem alterar o timezone global
 do dispositivo. É uma checagem de plausibilidade, não uma sincronização NTP.
 Com relógio inválido, instrui pedir data absoluta em vez de inventar hoje/amanhã.
 
-Não é oferecida ferramenta de busca web. O sistema informa expressamente que
-consulta web não está habilitada; eventual chamada `web_search` recebe
-`TOOL_DISABLED`, nunca conhecimento do modelo disfarçado de pesquisa.
+`web_search` faz parte do schema e vai ao gateway como as demais. Sem as
+propriedades de busca no Apps Script, o gateway devolve `TOOL_DISABLED`, e a
+instrução manda informar a indisponibilidade, nunca apresentar conhecimento do
+modelo como pesquisa web nem inventar fontes.
+
+## Tarefas no contexto da sessão
+
+Além das regras acima, a instrução de sistema recebe (`src/todo/assistant_context.cpp`,
+até cerca de 4 KiB) as regras de tarefa e a lista de tarefas **abertas** do cache,
+por seção. As regras: tarefas e compras só pelas ferramentas `todo_list`, `todo_add`,
+`todo_done`, `todo_move` e `shopping_add`, nunca por `vault_*` em `Tarefas.md` ou
+`Compras.md`; não fazer pergunta de volta (escolher a seção pelo conteúdo e dizer
+onde colocou); passar o texto exatamente como está na lista; em `notFound` ou
+`ambiguous`, dizer quais itens não casaram; confirmar só com `ok=true`. Sem lista em
+cache, o modelo chama `todo_list` antes de concluir ou mover. A instrução inclui
+também "Última tarefa adicionada: «X» em Y", extraída da resposta `ok=true` de um
+`todo_add`, para que uma correção por voz vire `todo_move`. Quando alguma ferramenta
+de tarefa ou de compras responde `ok=true`, o snapshot marca `todoChanged` e o app
+relê a lista.
 
 ## WebSocket e limites de tempo
 
@@ -149,10 +169,10 @@ A conexão mantém `setInsecure` da política existente.
 
 ## Gateway, idempotência e cancelamento
 
-`tool_schema.h` contém a cópia semântica literal das treze declarações de
+`tool_schema.h` contém a cópia semântica literal das treze declarações (oito de vault, agenda e busca, mais as cinco de tarefas e compras) de
 `gateway/tool-schema.json`. `assistant_schema_test.py` compara os objetos JSON
 inteiros, não apenas nomes. Ao alterar o gateway, atualizar esse literal e rodar
-o teste. Para 3.8 Live, só a cópia usada no setup recebe `behavior: BLOCKING`,
+o teste. Para os dois modelos, só a cópia usada no setup recebe `behavior: BLOCKING`,
 para o modelo aguardar as respostas antes de prosseguir.
 
 O gateway recebe exatamente `{version:1,token,id,tool,args}`. O ID usa nonce de
@@ -213,13 +233,15 @@ sobre adapter HTTP, redirects seguros/inseguros/limitados, token em Location,
 cancelamento antes/depois de iniciar HTTP, deduplicação e reconciliação com
 payload idêntico. O build usa C++11, `-Wall -Wextra -Werror` e cppcheck quando disponível.
 
-## Fontes oficiais consultadas (2026-10-16)
+## Fontes oficiais consultadas (2026-10-16 e 2026-12-04)
 
 ```text
 https://ai.google.dev/gemini-api/docs/live-guide
 https://ai.google.dev/gemini-api/docs/live-tools
 https://ai.google.dev/api/live
 https://ai.google.dev/gemini-api/docs/pricing
+https://ai.google.dev/gemini-api/docs/deprecations
+https://ai.google.dev/gemini-api/docs/models/gemini-4-live
 https://www.rfc-editor.org/rfc/rfc6455.txt
 ```
 

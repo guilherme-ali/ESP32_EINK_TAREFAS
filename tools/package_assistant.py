@@ -35,7 +35,7 @@ def main():
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         manifest["files"][name] = {"bytes": target.stat().st_size, "sha256": digest}
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    shutil.copy2(ROOT / "docs/ASSISTENTE_CELULAR.md", output / "CONFIGURACAO.md")
+    shutil.copy2(ROOT / "docs/ASSISTENTE.md", output / "CONFIGURACAO.md")
     print(f"Artefatos e hashes em: {output}")
     for name, info in manifest["files"].items():
         print(f"  {name}: {info['bytes']} bytes, SHA-256 {info['sha256']}")

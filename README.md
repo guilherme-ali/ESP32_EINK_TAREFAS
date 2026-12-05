@@ -1,425 +1,310 @@
-# Gravador de Ideias
+# Painel de Tarefas e-ink
 
-Firmware para a placa **Waveshare ESP32-S3-ePaper-1.54**, com gravação local
-de notas de voz, transcrição, sincronização com Google Drive e assistente de
-voz. Gravar notas não depende de rede. Os serviços online exigem configuração
-e internet por Wi-Fi.
+Painel de mesa, a bateria, para a placa **Waveshare ESP32-S3-ePaper-1.54**. A tela
+mostra as tarefas do dia, lidas de um vault Obsidian por um gateway Google Apps
+Script, e a voz adiciona e risca tarefas. Os botões concluem e movem tarefas.
+O aparelho funciona só com Wi-Fi: não depende de celular, de aplicativo nem de
+cabo USB.
 
-Na inatividade, a tela mostra uma ilustração e o dispositivo entra em deep
-sleep. O firmware encerra áudio e conexões, desliga os rails de e-paper/áudio
-e configura o repouso da CPU, rádios e clocks. O **GPIO17 permanece HIGH,
-retido como latch de alimentação da bateria**; não há corte de USB/VBUS.
-O e-paper mantém a imagem sem refresh. Isso não significa consumo zero:
-corrente e autonomia da placa ainda exigem medição elétrica na bateria.
-Ensaios e limites: [validação de energia e wake](docs/VALIDACAO_ENERGIA_WAKE.md).
+```
+┌──────────────────────────────┐
+│ qui, 4 dez     atualiz. 14:30│
+│──────────────────────────────│
+│ ☐ Trocar lâmpada             │
+│ ☐ Revisar relatório          │
+│ ■ Comprar pão   (riscada)    │
+│──────────────────────────────│
+│ 23,5°C · 58%      1/3 · 82%  │
+└──────────────────────────────┘
+```
+
+Esboço com textos neutros; a tela real é um bitmap 200×200, preto e branco.
+
+Este repositório descende de um gravador de ideias por voz. Esse firmware
+(gravação de notas, transcrição, Google Drive, ponte BLE e aplicativo Android)
+foi removido e continua na tag anotada `v1.0-gravador`.
+
+## Como funciona
+
+```
+Obsidian (PC) <-> GitHub <-> Gateway (Google Apps Script) <-> painel (Wi-Fi)
+```
+
+- O vault guarda `Tarefas.md` e `Compras.md`. O formato é um contrato, descrito
+  em [docs/CONTRATO_TAREFAS.md](docs/CONTRATO_TAREFAS.md).
+- O gateway (`gateway/`) é o único código que lê e escreve esses arquivos. Ele
+  expõe as ferramentas `todo_list`, `todo_add`, `todo_done`, `todo_move` e
+  `shopping_add`, além das de nota, agenda e busca web. Todo dia às 03:00 ele
+  arquiva as tarefas concluídas antes de hoje e limpa as compras marcadas. Veja
+  [gateway/README.md](gateway/README.md).
+- O painel guarda a última lista em `/todo_cache.json` (LittleFS), então
+  redesenha sem rede, inclusive depois de um boot frio.
+- Edições feitas no painel viram commits no GitHub e chegam ao Obsidian no
+  próximo pull do plugin Git do PC. A lista do PC chega ao painel na próxima
+  busca. Os tempos dependem da sua sincronização; não há garantia de instantâneo.
 
 ## Hardware
 
 - **Placa:** [Waveshare ESP32-S3-ePaper-1.54](https://www.waveshare.com/esp32-s3-epaper-1.54.htm),
-  versão V2 (chip ESP32-S3-PICO-1-N8R8: 8 MB flash + 8 MB PSRAM octal)
-- **Tela:** e-paper 1.54" 200×200 preto/branco, controlador SSD1681
-- **Áudio:** codec ES8311, conversor ADC/DAC ligado por I2S;
-  microfone, amplificador e alto-falante são componentes separados
-- **Relógio:** RTC PCF85063 (I2C), usado para carimbar hora nos arquivos
-- **Armazenamento:** flash interna via LittleFS — o slot de cartão
-  microSD existe na placa mas ainda não é usado pelo firmware
-- **Botões:** BOOT e PWR (os únicos dois disponíveis)
+  versão V2 (ESP32-S3-PICO-1-N8R8: 8 MB de flash e 8 MB de PSRAM octal)
+- **Tela:** e-paper 1,54" 200×200 preto e branco, controlador SSD1681
+- **Relógio:** RTC PCF85063, mantido acertado pelo NTP quando há Wi-Fi
+- **Sensor:** SHTC3 (temperatura e umidade no rodapé)
+- **Bateria:** LiPo 1S lida pelo ADC; o `GPIO17` fica em HIGH como latch de
+  alimentação
+- **Áudio:** codec ES8311, microfone e alto-falante, usados só pelo assistente
+- **Botões:** BOOT e PWR, os únicos dois da placa
+- **microSD:** o slot existe, mas o firmware não o usa
 
-A pinagem completa está em `src/config/pins.h`.
+A pinagem está em `src/config/pins.h`.
 
-## Funcionalidades
+## Botões
 
-### Assistente de voz
-
-- **BOOT curto** continua gravando notas; **BOOT segurado**, na tela inicial,
-  captura uma pergunta para a IA e responde por voz quando soltar.
-- A conexão é feita somente por Wi-Fi.
-- Gateway Google Apps Script permite consultar/editar o vault Obsidian no
-  GitHub e criar eventos/lembretes no Google Agenda, inclusive em Wi-Fi sem celular.
-- **Enviar ao Obsidian**, no detalhe de uma nota, exporta seu Markdown/transcrição
-  já gerado para `00_Inbox/Gravador/`, com commits idempotentes por conteúdo.
-- Pesquisa web opcional com grounding e fontes, em provedor gratuito configurado.
-
-Configuração, limites e validação física: [docs/ASSISTENTE_CELULAR.md](docs/ASSISTENTE_CELULAR.md).
-Ferramentas: `gateway/`. As novas funções são habilitadas pela configuração;
-autorizações são iniciais.
-
-- Gravação de voz em WAV PCM 16-bit mono, sem compressão, com taxas de
-  8, 16, 32, 44,1 e 48 kHz
-- Lista de notas na tela com horário e duração, navegável e reproduzível
-- Transcrição de notas salvas via Gemini ou endpoint de transcrição
-  OpenAI-compatível configurado (por exemplo, Groq ou OpenAI)
-- Sincronização do áudio + transcrição/Markdown para uma pasta
-  própria ("Gravador de Ideias") no Google Drive, usando o escopo
-  `drive.file` (o app só enxerga o que ele mesmo cria — nada mais no
-  seu Drive)
-- Portal de configuração via Wi-Fi (Rede, chave de transcrição,
-  credenciais do Google Drive) — nada fica fixo no código
-- Tela de descanso com ilustrações geradas e deep sleep entre usos
-- Sincronização manual ou automática após gravar, conforme a opção
-  **Sincr. ao gravar**, desligada por padrão
-
-## Como usar
-
-| Contexto | BOOT curto | BOOT longo (aprox. 1 s) | PWR curto | PWR longo |
+| Contexto | BOOT curto | BOOT segurado (~1 s) | PWR curto | PWR longo |
 |---|---|---|---|---|
-| **Home** | Inicia nota local | Inicia assistente PTT; solte para enviar | Abre menu principal | Solicita descanso/deep sleep |
-| **Gravando nota** | Para e salva | Para e descarta, com confirmação na tela | Sem ação | Sem ação |
-| **Assistente ativo** | Não inicia outra nota | Soltar o BOOT do PTT encerra a captura e envia | Cancela | Cancela |
-| **Menu principal** | Abre item selecionado | Sem ação | Próximo item | Volta à Home |
-| **Lista de notas** | Abre detalhe da nota | Sem ação | Próxima nota | Volta ao menu |
-| **Detalhe da nota** | Executa item selecionado | Sem ação | Próximo item | Volta à lista |
+| **Tela de tarefas** | Atualiza a lista agora | Assistente de voz: fale e solte | Modo de edição | Menu |
+| **Assistente falando** | Sem ação | Soltar encerra a fala e envia | Cancela | Cancela |
+| **Resultado do assistente** | Volta à tela de tarefas | Nova pergunta | Volta à tela de tarefas | Volta à tela de tarefas |
+| **Modo de edição** | Escolhe | Sem ação | Próximo item | Volta |
+| **Menus** | Seleciona ou altera | Sem ação | Próximo item | Volta |
 
-Para ouvir uma nota, abra **Menu > Notas**, selecione a nota e escolha
-**Reproduzir** no detalhe. O descarte por BOOT longo durante a gravação é
-direto: a mensagem confirma o resultado, não pede uma segunda autorização.
+- **Wake do sono:** BOOT acorda e já abre a captura do assistente (curto atualiza,
+  segurado fala); PWR acorda na tela de tarefas, sem iniciar nada.
+- **BOOT e PWR juntos** cancelam uma captura ou conversa em andamento.
+- **Modo de edição** (PWR curto na tela de tarefas): lista só as tarefas abertas.
+  BOOT abre as ações da tarefa: **Concluir**, **Mover para** cada uma das duas
+  outras seções, ou **Voltar**. Concluir e mover chamam o gateway direto, sem
+  passar pela IA, e usam o texto exato da tarefa. A tela mostra "Salvando...";
+  em sucesso a lista é relida, e em falha (sem Wi-Fi, conflito, tarefa não
+  encontrada) a mensagem aparece por alguns segundos e a lista segue como estava.
+  Sem tarefas abertas, o modo de edição não abre.
+- **Menu** (PWR longo): Atualizar agora, Wi-Fi, Configurações e Sobre.
+  - **Wi-Fi:** redes salvas (até 5, com favorita), escanear, adicionar manualmente
+    pelo teclado de dois botões e **Portal (config)**.
+  - **Configurações:** ganho do microfone, volume, tempo para dormir (30 s, 60 s,
+    120 s, 5 min ou 10 min; padrão 120 s) e mostrar temperatura e umidade.
+- Depois do tempo ocioso, o painel redesenha a tela de tarefas e entra em deep sleep.
+  Não há mais comando para dormir à mão.
 
-Com **Sincr. ao gravar** desligada, salvar retorna à Home sem transcrever ou
-enviar. Ative a opção para tentar o processamento da nova nota após salvar,
-ou use **Sincronizar** no menu. Falta de rede/configuração mantém o áudio local
-e a nota pendente; a UI informa o resultado da operação.
+## A tela
 
-No deep sleep, **BOOT curto acorda e inicia uma nota no mesmo gesto**;
-BOOT mantido inicia o PTT, e a soltura envia a pergunta. **PWR acorda na Home**,
-sem iniciar captura nem reaproveitar a soltura para abrir o menu.
-O timeout de inatividade é configurável e persistido em NVS, com padrão de
-**120 segundos (2 min)**. Valores já salvos são preservados. Captura,
-salvamento, reprodução e workers ativos impedem o sono prematuro.
+- Até 7 linhas, uma por tarefa, com texto truncado por `...`. Primeiro todas as
+  abertas, na ordem do arquivo, e depois as feitas hoje, riscadas. Com mais de 7
+  itens, mostra 6 e uma linha `+N tarefas`.
+- Topo, à direita: `atualiz. HH:MM` (hora do redesenho, pelo RTC), `offline`
+  (a última busca falhou, a lista mostrada é a do cache), `conflito` (o gateway
+  recusou por marcadores de conflito do Git no arquivo; resolva no PC), `--:--`
+  (RTC sem hora válida) ou `atualizando...` durante uma busca.
+- Rodapé: temperatura e umidade à esquerda; à direita, feitas hoje/total do dia
+  e o percentual da bateria.
+- Lista vazia: "Nada pendente hoje". Sem Wi-Fi ou gateway: "Configure Wi-Fi e
+  gateway: segure PWR para o menu". Sem lista ainda: "Sem lista ainda: BOOT atualiza".
 
-### Captura, interface e volume
+## Assistente de voz
 
-- A captura compartilhada por notas e PTT usa um buffer mono de cerca de
-  **8 segundos em PSRAM**, dimensionado pela taxa de entrada entre 8 e 48 kHz.
-  A escrita no filesystem tem worker separado; o PTT converte para 16 kHz
-  com filtragem quando necessário. O buffer não grava durante o deep sleep
-  nem recupera fala anterior à inicialização do microfone/ADC/I2S.
-- **Ouvindo**, **Pensando** e **Falando** usam fonte de 40 px e feedback visual
-  assíncrono, sem bloquear a captura ou a soltura do PTT. O primeiro refresh
-  FULL já contém informação útil, sem uma tela branca intermediária.
-- O painel continua tendo latência física: os ensaios do driver/BUSY registraram
-  aproximadamente **0,6 s no parcial** e **2,1 s no FULL inicial**. Não são
-  medições ópticas nem garantia de atualização instantânea ou de primeira
-  sílaba capturada. A captura pode começar antes da imagem ficar pronta.
-- O áudio reproduzido passa por **controle de dinâmica e de picos**, sem
-  alterar os arquivos de notas. Parâmetros medidos e limites estão descritos
-  em [docs/VALIDACAO_ENERGIA_WAKE.md](docs/VALIDACAO_ENERGIA_WAKE.md).
-  Até 60%, a curva de saída anterior é mantida; acima disso, a reprodução
-  de fala com picos limitados recebe reforço progressivo, chegando a **+4 dB
-  adicionais em 100%**. Zero continua sendo mute. O reforço não é aplicado
-  a PCM bruto sem a garantia de headroom, nem altera o ganho do microfone.
-  Volume e ganho de microfone são ajustes distintos; 100% de volume não é
-  uma especificação de potência acústica ou garantia de ausência de distorção.
+Segure BOOT na tela de tarefas, espere **Ouvindo**, fale e solte. O áudio vai por
+Wi-Fi para o Gemini Live, que chama as ferramentas do gateway e responde em áudio.
+Cada sessão tem um turno só, e o assistente não faz pergunta de volta: infere a
+seção e diz onde colocou. Ele só confirma uma ação quando o gateway respondeu
+`ok=true`. Depois de uma sessão que alterou tarefas ou compras, o painel relê a
+lista.
+
+- **Modelos:** `gemini-4-live` (padrão) e `gemini-3.8-live` (reserva). Nenhum outro
+  é aceito, e não há troca automática nem modelo pago.
+- **Chave Gemini:** exige confirmar no portal que ela é de projeto gratuito. Na
+  camada gratuita o Google pode usar o conteúdo para melhorar seus produtos.
+
+Comandos, exemplos e configuração: [docs/ASSISTENTE.md](docs/ASSISTENTE.md).
+Detalhes de protocolo e limites: [src/assistant/README.md](src/assistant/README.md).
 
 ## Primeira configuração
 
-1. **Grave o firmware** (veja a seção de build abaixo) e ligue o
-   dispositivo. Se já houver notas, use a atualização app-only descrita abaixo.
-2. **Wi-Fi:** no primeiro boot, sem redes nem serviços configurados, ele sobe
-   um Access Point próprio
-   (`IdeiaRec-XXXX`, sem senha) e mostra o nome + IP na tela. Conecte
-   um celular ou notebook nessa rede e acesse o endereço mostrado
-   (`http://192.168.4.1`) para digitar o SSID e a senha da sua rede de
-   casa. O dispositivo reinicia; depois, conecta sob demanda para os serviços
-   online. BOOT longo permite sair do portal e usar offline.
-3. **Transcrição:** abra **Menu > Wi-Fi > Portal (STT/Drive)** e preencha os
-   campos abaixo no endereço mostrado na tela. O portal pode ser reaberto
-   explicitamente, sem depender da ausência de redes salvas.
-4. **Google Drive** (opcional, para sincronizar): crie um projeto no
-   [Google Cloud Console](https://console.cloud.google.com), ative a
-   *Google Drive API*, configure a tela de consentimento OAuth
-   (externo, escopo `drive.file`, publicada em produção para o token
-   não expirar a cada 7 dias) e crie uma credencial do tipo **"TVs e
-   dispositivos de entrada limitados"**. Coloque o Client ID e Client
-   Secret no mesmo portal. Após o reinício, solicite uma conexão pelo menu
-   Wi-Fi ou por **Sincronizar** para iniciar o pareamento. Acesse o link
-   indicado na tela em outro aparelho, faça login e digite o código para autorizar.
+1. **Publique o gateway** seguindo [gateway/README.md](gateway/README.md): token
+   do GitHub restrito ao repositório do vault, propriedades do script, autorização,
+   implantação como App da Web e `installTriggers()` uma vez. Anote a URL `/exec` e
+   o `GATEWAY_TOKEN`.
+2. **Grave o firmware** (seção abaixo) e ligue o aparelho.
+3. **Portal de configuração:** no primeiro boot, sem nenhuma rede salva, ele sobe
+   um ponto de acesso aberto chamado `Tarefas-XXXX` e mostra o nome e o IP na
+   tela. Conecte um celular ou notebook, abra `http://192.168.4.1` e preencha o
+   formulário. **BOOT segurado** sai do portal. Para reabrir depois: **Menu > Wi-Fi >
+   Portal (config)**. Salvar reinicia o aparelho.
 
-Campos de transcrição e política de modelos, conforme
-`src/net/settings.h` e `src/net/gemini_client.cpp`:
+| Seção do portal | Campos |
+|---|---|
+| Wi-Fi | SSID e senha de uma rede (até 5 salvas; senha vazia mantém a existente) |
+| Gemini | Chave Gemini (vazia mantém) e confirmação de projeto gratuito |
+| Assistente por voz | Habilitar; modelo (`gemini-4-live` ou `gemini-3.8-live`); URL `/exec` do gateway; token do gateway (32 a 128 caracteres); fuso IANA |
+| Atualização da tela | Atualizar a tela a cada N min (10 a 240, padrão **30**); buscar dados a cada N min (da atualização até 1440, padrão **120**); início do horário ativo (0 a 23, padrão **7**); fim (1 a 24, padrão **23**) |
 
-- **Endpoint:** `https://generativelanguage.googleapis.com` para Gemini ou
-  a URL de `.../audio/transcriptions` do provedor OpenAI-compatível.
-- **Seleção automática:** tenta `gemini-3.5-transcribe`, depois
-  `gemini-3.8-flash` e `gemini-3.5-flash-lite` para transcrição; para Markdown,
-  tenta `gemini-3.8-flash` e depois `gemini-3.5-flash-lite`.
-- **Seleção manual:** **Modelo STT** e **Modelo do Markdown** são independentes.
-  Os valores iniciais são `gemini-3.5-transcribe` e `gemini-3.8-flash`.
-  Para um endpoint Whisper, use o identificador aceito por esse provedor.
-- **Projeto gratuito confirmado:** o gate Gemini exige confirmação explícita
-  antes das requisições. A lista permitida inclui os três modelos acima e,
-  apenas no modo manual, `gemini-2.5-flash` e `gemini-2.5-flash-lite`.
-  Nomes e descoberta de modelos não comprovam gratuidade ou acesso da conta;
-  verifique o plano/cotas no provedor. Sem opção permitida disponível, a nota
-  fica pendente, sem recorrer a um modelo fora da política.
-- **API key:** obtenha no [Google AI Studio](https://aistudio.google.com/apikey)
-  ou no console do provedor escolhido; não a inclua no repositório.
-- **Assistente:** vem desativado e sem modelo Live preenchido. Exige modelo
-  explicitamente configurado e confirmação de acesso gratuito. A lista atual
-  aceita `gemini-3.1-flash-live-preview` e `gemini-3.8-live`; esses modelos são
-  distintos dos modelos de transcrição/Markdown. Consulte o
-  [guia do assistente](docs/ASSISTENTE_CELULAR.md) para gateway
-  e autorizações.
+Para mostrar a lista basta Wi-Fi mais URL e token do gateway. Chave Gemini e
+assistente habilitado só são necessários para a voz. Os valores de atualização
+fora da faixa são recusados no portal.
 
-## Estrutura do projeto
+O portal é aberto (sem senha) e só deve ficar ligado durante a configuração.
+A chave Gemini e o token ficam na memória NVS do aparelho; não os coloque no
+repositório.
 
-```
-src/
-  main.cpp              boot, wake, integração e entrada em deep sleep
-  app/                  máquina de estados, botões e fluxos da interface
-  config/pins.h         pinagem da placa, um lugar só
-  board/                energia, amostragem de botões, wake e RTC PCF85063
-  display/epaper.{h,cpp} driver do SSD1681 (LUTs de waveform portadas
-                         do repositório oficial da Waveshare)
-  ui/                   texto/formas sobre o framebuffer (canvas.cpp),
-                         fontes e bitmaps da tela de descanso
-  audio/                driver I2S/ES8311, captura compartilhada, DSP,
-                         gravador e tocador de WAV (não usa PWM para áudio)
-  storage/notes.{h,cpp}  listagem e nomeação das notas em /notes/
-  storage/note_files.*   WAV canônico, payload PCM e backend LittleFS
-  assistant/            PTT, protocolo Live, reprodução e exportação
-  sync/                 worker de sincronização, progresso e telemetria
-  net/                  settings (NVS), portal Wi-Fi, cliente de
-                         transcrição e cliente do Google Drive
-lib/es8311/             driver do codec, com tabela de clock portada
-                         do esp_codec_dev
-tools/img2header.py     converte uma imagem em bitmap 1bpp para a
-                         tela de descanso (dithering Floyd-Steinberg)
-tools/power_test.ps1     ajuda, build por perfil e atualização app-only
-gateway/                ferramentas Google Apps Script e integrações
-```
+## Bateria e limites de energia
+
+**Este projeto não promete autonomia.** O consumo do painel nunca foi medido;
+a placa tem regulador, carregador, sensores e RTC que também consomem. Os
+intervalos são configuráveis justamente por isso. O que o firmware faz para
+poupar energia:
+
+- **Deep sleep** entre usos, com o painel e-paper mantendo a imagem sem energia,
+  os rails de e-paper e áudio desligados e o `GPIO17` retido em HIGH. Dois wakes
+  ficam armados: os botões e um timer.
+- **Wi-Fi desligado** na maior parte do tempo. Ele liga só para buscar a lista,
+  atualizar por BOOT, concluir ou mover pelo modo de edição, falar com o
+  assistente e usar o menu Wi-Fi ou o portal. Depois de cada uso ele desliga.
+- **Timer de atualização:** acorda a cada `refreshMinutes` (30) somente dentro da
+  janela ativa, de `activeStartHour` (7) até `activeEndHour` (23, exclusivo).
+  Perto do fim da janela o próximo wake é no início do dia seguinte; fora dela o
+  aparelho só acorda por botão. Com o RTC inválido, o intervalo é o de atualização.
+- **Busca por rede com menos frequência:** o wake por timer só liga o Wi-Fi quando
+  a última busca tem `fetchMinutes` (120) ou mais, ou quando o relógio é inválido
+  (a conexão acerta a hora pelo NTP). Nos outros wakes, só redesenha com o cache.
+- **Sem busca com bateria baixa:** o wake por timer **não liga o Wi-Fi com menos de
+  10%** de bateria, porque o pico de transmissão pode derrubar a tensão e reiniciar
+  o aparelho em laço. A tela ainda é redesenhada, com a lista do cache. BOOT e as
+  demais ações do usuário não têm essa trava.
+- **Rede travada:** no wake por timer, um limite de 120 s reinicia o aparelho se a
+  conexão não terminar, para não deixar o rádio ligado.
+- **Refresh parcial e completo:** o redesenho comum é parcial, sem piscar, a partir
+  da última moldura guardada na memória RTC. O refresh **completo** (que pisca)
+  ocorre no primeiro redesenho do dia, a cada 8 parciais, quando a moldura guardada
+  é inválida (boot frio ou queda de energia) e quando a última tela mostrada antes
+  do sono não era a de tarefas.
+- **Wake por botão** mostra a lista do cache na hora; a rede só é usada se você
+  pedir a atualização ou falar.
+
+O roteiro para medir o consumo real, e o que ainda não foi medido, está em
+[docs/VALIDACAO_ENERGIA_WAKE.md](docs/VALIDACAO_ENERGIA_WAKE.md). Se quiser, anote o
+percentual da bateria ao longo de alguns dias: serve como informação, não como
+medida de corrente nem de autonomia.
 
 ## Compilar e gravar
 
-Projeto [PlatformIO](https://platformio.org/), framework Arduino. Os perfis
-de `platformio.ini` têm finalidades diferentes:
+Projeto [PlatformIO](https://platformio.org/), framework Arduino. Dois perfis:
 
 | Ambiente | Uso | USB CDC | Firmware |
 |---|---|---|---|
-| `esp32-s3-devkitc-1` (padrão) | Depuração com cabo conectado | Ligado | `C:/pio-builds/ESP32_EINK/esp32-s3-devkitc-1/firmware.bin` |
+| `esp32-s3-devkitc-1` (padrão) | Depuração com cabo | Ligado | `C:/pio-builds/ESP32_EINK/esp32-s3-devkitc-1/firmware.bin` |
 | `battery` | Uso normal fora do cabo | Desligado | `C:/pio-builds/ESP32_EINK/battery/firmware.bin` |
 
 ```powershell
-pio run -e esp32-s3-devkitc-1  # compila debug, sem gravar
-pio run -e battery             # compila para bateria, sem gravar
-pio device monitor -e esp32-s3-devkitc-1  # abre serial; aparelho acordado e USB conectado
+pio run -e esp32-s3-devkitc-1   # compila o perfil de depuração, sem gravar
+pio run -e battery              # compila o perfil de bateria, sem gravar
+pio run -e battery -t upload    # grava o perfil de bateria (ajuste upload_port)
+pio device monitor -e esp32-s3-devkitc-1   # serial; só no perfil de depuração
 ```
 
-O build fica em **`C:/pio-builds/ESP32_EINK`**, fora do caminho com acentos
-e da pasta sincronizada pelo Google Drive. Isso evita falhas do linker MinGW
-com caminhos acentuados no Windows. O wrapper abaixo exige esse diretório e
-o layout atual; não altere o caminho sem revisar também a ferramenta.
+- **Grave o perfil `battery` antes de usar o aparelho sem cabo.** O USB CDC nativo do
+  ESP32-S3 trava o chip quando o VBUS some (ver `platformio.ini`), então o perfil
+  de bateria não o inicializa e **não tem console USB**.
+- `platformio.ini` fixa `upload_port` e `monitor_port` em `COM7`; troque pela porta
+  do seu aparelho.
+- O diretório de build é `C:/pio-builds/ESP32_EINK` (`build_dir`), fora do projeto,
+  para evitar falhas do linker MinGW com caminhos acentuados no Windows. A
+  ferramenta `tools/power_test.ps1` exige esse caminho.
 
-### Atualização preservando notas
+### Atualizar só a aplicação
 
-Use `tools/power_test.ps1` em PowerShell 7. Sem argumentos, ele só mostra
-**Help**, sem Python, build ou hardware. `Build` compila apenas o perfil
-selecionado; `Flash` exige porta explícita, recompila esse perfil e só prossegue
-após sucesso. O script requer dependências já instaladas;
-não instala nem baixa dependências. Não execute junto com outros builds/runners.
+`tools/power_test.ps1` (PowerShell 7) grava somente a aplicação em `0x10000` e
+confere com `verify-flash`, sem tocar em bootloader, tabela de partições, NVS
+(configurações) nem LittleFS (cache). Sem argumentos só mostra a ajuda. Não instala
+nem baixa dependências.
 
 ```powershell
 pwsh -NoProfile -File tools/power_test.ps1
 pwsh -NoProfile -File tools/power_test.ps1 -Action Build -Profile battery
 # Simulação: não abre COM nem compila/grava.
 pwsh -NoProfile -File tools/power_test.ps1 -Action Flash -Profile battery -Port COM7 -DryRun
+# Gravação real, com um Python que tenha esptool v5:
+pwsh -NoProfile -File tools/power_test.ps1 -Action Flash -Profile battery -Port COM7 -EsptoolPython <caminho>\python.exe
 ```
 
-Antes de uma gravação real, exporte as notas, preserve um binário baseline
-compatível fora da pasta de build e confira porta, layout e alimentação.
-Exemplo para execução deliberada, com um Python confiável que tenha **esptool v5**:
-
-```powershell
-$esptoolPython = 'C:/CAMINHO_REAL/Scripts/python.exe'
-pwsh -NoProfile -File tools/power_test.ps1 -Action Flash -Profile battery -Port COM7 -EsptoolPython $esptoolPython
-```
-
-`COM7` é exemplo, não autodetecção. O parâmetro `-EsptoolPython` recebe o
-executável Python, não o executável esptool. A atualização escreve **somente
-a aplicação em `0x10000`** e executa `verify-flash` no mesmo endereço, sem
-gravar/apagar NVS, LittleFS, bootloader ou tabela de partições. Há apagamento
-setorial normal na faixa da aplicação, não erase completo.
-
-**Não use `pio run -t upload` como atualização de um aparelho com notas:**
-o upload normal pode gravar bootloader/tabela de partições e outros artefatos,
-não apenas a aplicação. Layout diferente exige análise própria, não migração
-automática. Procedimento, rollback e limites de validação estão em
+Procedimento, rollback e limites em
 [docs/VALIDACAO_ENERGIA_WAKE.md](docs/VALIDACAO_ENERGIA_WAKE.md).
 
-Instale **battery antes de usar sem cabo**. O perfil debug inicializa o USB
-CDC nativo e não é o perfil para testar operação ou consumo na bateria.
-No perfil battery, não espere console USB.
+O particionamento (`partitions.csv`) reserva 3 MiB para o firmware, sem OTA, e cerca
+de 4,75 MiB de LittleFS, onde fica apenas o cache da lista.
 
-O particionamento (`partitions.csv`) reserva 3 MiB para o firmware e
-4,75 MiB na versão V2 da placa para o LittleFS, onde ficam
-as gravações — sem cartão SD isso dá poucos minutos de áudio no total.
-Existe uma reserva para manter o filesystem e a recuperação operacionais:
-espaço livre não é necessariamente espaço gravável. Ao atingir a reserva,
-novas notas são recusadas sem apagar as anteriores. A sincronização não remove
-automaticamente as cópias locais; exclusão é uma ação explícita do usuário.
+## Verificações
 
-## Sincronização resiliente
-
-### Salvamento de gravações maiores
-
-- Novas notas armazenam um cabeçalho de 44 bytes em `.wav` e o áudio em
-  `.pcm`, escrito apenas por append. Parar a gravação atualiza atomicamente
-  somente o cabeçalho; não reescreve megabytes de áudio no LittleFS.
-- Reprodução, transcrição, hash, Drive e download HTTP recebem um WAV completo
-  e canônico por `NoteFiles::openRead`. Copiar só o `.wav` físico de uma imagem
-  da flash não exporta o áudio novo: use o download HTTP/Drive ou conserve
-  também o `.pcm`. Notas antigas com WAV completo continuam funcionando.
-- O writer chama `flush` a cada aproximadamente um segundo de áudio escrito.
-  Após interrupção, a leitura reconstrói duração/cabeçalho a partir das amostras
-  completas persistidas. A cauda ainda em RAM/I2S pode ser perdida; checkpoints
-  não equivalem à proteção de todas as amostras capturadas contra falta de energia.
-- WAVs antigos com cabeçalho placeholder e PCM persistido são recuperados na
-  leitura, sem reescrever o original. Um arquivo apenas com 44 bytes não contém
-  áudio recuperável. Arquivos inválidos aparecem como `sem audio`, fora do lote
-  normal; uma falha de escrita confirmadamente vazia é limpa ao finalizar.
-- A tela `Salvando` acompanha o dreno sem bloquear o loop principal. Sono,
-  operações concorrentes de notas e atendimento HTTP ficam suspensos enquanto
-  captura/finalização possuem o arquivo; o writer cede CPU entre blocos.
-- Falta de espaço encerra e preserva o prefixo. Saturação do buffer interrompe
-  explicitamente a sessão, sem continuar descartando trechos silenciosamente.
-- Exclusões usam `.wav.delete` e são retomadas no boot caso tenham sido interrompidas.
-
-Regressões e limites de validação:
-[test/VALIDACAO_GRAVACAO_LONGA.md](test/VALIDACAO_GRAVACAO_LONGA.md).
-
-- O WAV é finalizado e validado antes de transcrever. TXT/Markdown são
-  escritos em arquivos temporários, verificados e promovidos ao destino.
-- A transcrição pronta é reutilizada quando falta apenas Markdown. O
-  modelo efetivamente utilizado e o último erro ficam no irmão `.ai`.
-- O Drive usa IDs pré-gerados persistidos, sessões completas e progresso
-  salvo para WAV/TXT/MD no irmão `.sync` (schema v3). Após queda de conexão,
-  consulta o servidor antes de reenviar bytes. Conclusão exige GET remoto
-  com tamanho e MD5 iguais ao local, além de persistência local bem-sucedida.
-- Marcadores antigos `.snc`/`.sync` são reconciliados por nome, pasta,
-  tamanho e hash. Nova autorização exige nova verificação do destino.
-- **Sincronizar** processa somente notas pendentes. O estado, tamanho e hash
-  locais selecionam a fila; notas já confirmadas não são consultadas no Drive
-  nem incluídas no contador. Se apenas uma nota estiver pendente, a barra
-  mostra **1 / 1** na transcrição, no Markdown e no envio.
-- **Sincronizar esta**, no detalhe de uma nota, permite conferir novamente o
-  backup remoto daquela nota e recuperar arquivos/pasta apagados.
-- O portal oferece **Refazer autorização do Drive**. Alterar as credenciais
-  OAuth invalida a autorização anterior; PWR cancela a espera de pareamento.
-- A tela final informa a etapa/erro e reinicia o contador de inatividade.
-
-### Performance e duas barras
-
-- Operações de IA/Drive executam em um worker FreeRTOS. A UI continua atendendo
-  botões e atualiza o e-paper fora do caminho crítico da transferência.
-- A barra superior mostra o progresso ponderado da nota atual. Os pesos usam
-  bytes/duração do áudio e um histórico local por modelo/velocidade. `~` indica
-  percentual estimado; 100% exige a confirmação final dos arquivos.
-- A barra inferior mostra **notas concluídas / notas pendentes no lote**.
-  As antigas já sincronizadas não entram no lote. PWR longo pede pausa após
-  a etapa atual; uma chamada HTTPS em andamento termina ou atinge seu prazo.
-- As regiões de texto/barras são fixas no painel 200x200. A UI de sincronização
-  atualiza a cada 2 segundos ou mudança de fase/nota, sem refresh por bloco de rede.
-- O Drive reserva os IDs de arquivos em lote, usa multipart até 5 MiB,
-  reutiliza HTTPS/token/pasta e verifica MD5 na resposta final (GET em caso
-  incompleto/ambíguo). Arquivos maiores usam blocos retomáveis de 1 MiB.
-- Áudios até 2 MiB tentam Transcribe inline em base64 por streaming. Se a API
-  recusar especificamente esse formato, o firmware usa Files URI no mesmo
-  modelo e guarda a incompatibilidade por 24 horas. Chave/cota inválida não
-  é tratada como incompatibilidade de formato.
-- Capacidades/modelos são armazenados no NVS por fingerprint da chave e
-  configuração, com validade de 24 horas; nenhuma chave original vai ao cache.
-- Gemini 3.8 Flash usa `thinkingLevel: LOW`; Lite/legados não recebem esse campo.
-- Wi-Fi tenta a favorita/última rede diretamente antes do scan completo.
-  O NTP é iniciado sem a espera bloqueante de até 8 segundos e aplicado pelo loop.
-- Temporários Files são limpos separadamente, com orçamento total de 15 segundos
-  por lote. A fila cheia tenta liberar capacidade; falha de limpeza não apaga
-  transcrição/Markdown nem altera a confirmação dos arquivos já entregues.
-- Estados/metadados locais são lidos por blocos com tamanho conhecido, evitando
-  o custo de `readString()` byte a byte. Falha de envio inline tenta Files URI
-  no mesmo modelo; bloqueio temporário desse transporte não vira incompatibilidade
-  permanente nem dispara a mesma tentativa inline em todos os modelos.
-
-Cada nota recebe um irmão **`.perf`** com tempos por etapa, bytes, requests HTTP,
-handshakes TLS e modelos efetivos, sem chaves/tokens/corpos de áudio. A serial
-também publica `[Perf]`. Esse diagnóstico e o histórico são auxiliares: uma
-falha em salvá-los não provoca nova inferência de uma nota já entregue.
-Validação em hardware: [test/VALIDACAO_PERFORMANCE.md](test/VALIDACAO_PERFORMANCE.md)
-(tempos medidos e limites da comparação, incluindo variação de latência do
-Markdown no serviço).
-
-### Memória interna e futuro microSD
-
-`src/storage/note_files.*` centraliza o backend das notas (LittleFS nesta
-versão). São reservados 256 KiB para textos/metadados; o tempo de gravação
-considera o espaço disponível e a gravação para antes de consumir essa
-reserva. WAV mono 16-bit a 16 kHz consome 32.000 bytes/s. A partição inteira
-equivale a aproximadamente 2,6 minutos antes da reserva, arquivos existentes
-e overhead. PSRAM guarda buffers temporários, não substitui armazenamento.
-**Pode não haver espaço gravável mesmo com notas já sincronizadas:** sincronizar
-não apaga os arquivos locais. Exporte/confira o backup e exclua notas pelo menu
-para liberar espaço; a reserva de metadados não está disponível para áudio novo.
-
-O backend permite integração futura de SD, que ainda não está implementada.
-A transcrição das **notas** ocorre depois da gravação; o assistente PTT é um
-fluxo Live separado, não uma transcrição contínua das notas.
-Textos têm capacidade de 128 KiB em PSRAM, com resposta HTTP limitada a
-256 KiB. O buffer do visualizador é alocado sob demanda em PSRAM. Isso permite
-processar textos maiores, mas não comprova gravação de uma hora na flash nem
-uma implementação futura de microSD ou compressão.
-
-### Verificações e diagnóstico USB
+Rode na raiz do repositório. Os runners são verificações de software, não ensaios
+de hardware nem de corrente.
 
 ```powershell
-& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/check_project.py" --cppcheck
-& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/check_integrations.py"
-& "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -e esp32-s3-devkitc-1 -e battery
+pio run -e battery
+pio run -e esp32-s3-devkitc-1
+python tools/check_project.py
+python tools/check_integrations.py
+python test/host/todo_check.py        # suítes da lista, tela, política e edição
+python test/host/assistant_check.py   # módulos do assistente (sem PlatformIO)
 ```
 
-`check_project.py` aceita `--cjson-dir CAMINHO` opcional, apontando uma pasta
-com **`cJSON.c` e `cJSON.h` oficiais da versão 1.7.17** já disponíveis.
-Exemplo, se esse cache existir: `--cjson-dir test/host/.build/v1.7.17`.
-Sem o parâmetro, procura fontes locais e pode baixar a versão fixada se faltar.
-Os runners são verificações de software, não ensaios de hardware ou de corrente.
+```sh
+cd gateway && npm run lint && npm test && npm run build
+```
 
-Os testes host exercitam parsers reais, arquivos/estado, persistência NVS,
-captura/DSP e protocolo Drive com rede simulada; detalhes em
-[test/host/README.md](test/host/README.md). Leia também os guias de
-[gravação longa](test/VALIDACAO_GRAVACAO_LONGA.md),
-[sincronização](test/VALIDACAO_SYNC.md),
-[performance](test/VALIDACAO_PERFORMANCE.md) e
-[energia/wake](docs/VALIDACAO_ENERGIA_WAKE.md) para os limites dos ensaios.
+`check_integrations.py` já inclui os dois runners host e o trio do gateway, e exige
+um compilador C++ no PATH (ou em `CXX`), Node 22 ou posterior e, para o kit
+PowerShell, `pwsh`. `check_project.py` baixa o cJSON 1.7.17 se não achar uma cópia
+local. Detalhes das suítes em [test/host/README.md](test/host/README.md).
 
-Para testes com o firmware de depuração e cabo conectado, **acorde o ESP32
-antes de cada sessão**; o console não tenta reconectar indefinidamente:
+Para depurar com cabo, com o perfil `esp32-s3-devkitc-1` e o aparelho acordado:
 
 ```powershell
-& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/device_console.py" "stayawake 1" --timeout 3
-& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/device_console.py" status --timeout 3
-& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/device_console.py" sync-one --timeout 420
-& "$env:USERPROFILE\.platformio\penv\Scripts\python.exe" "tools/device_console.py" "stayawake 0" --timeout 3
+python tools/device_console.py "stayawake 1" --timeout 3
+python tools/device_console.py status --timeout 3
+python tools/device_console.py boot-metrics --timeout 10
+python tools/device_console.py "stayawake 0" --timeout 3
 ```
 
-`status` mostra espaço, modelos, flags e erros sem chaves/tokens. Durante um
-lote, consulta o snapshot do worker e não acessa arquivos sendo escritos. `sync-one`
-processa a nota mais recente; `sync` processa somente as pendentes. As chamadas são
-assíncronas e têm tentativas e prazos limitados; `[DiagDone] sync`/`sync-one`
-somente aparece ao terminar o worker. O botão não cancela inferência TLS em
-andamento. O ambiente `battery` é o destinado a uso fora do cabo.
+O console exige `pyserial` e `--port` quando a porta não é `COM7`. Acorde o
+aparelho antes de cada sessão.
+
+## Estrutura do projeto
+
+```
+src/
+  main.cpp          boot, wake por botão e por timer, entrada em deep sleep
+  app/              máquina de estados: tela de tarefas, menus, edição, assistente
+  todo/             cache, cliente do gateway, política de refresh, edição, contexto
+  assistant/        assistente: WebSocket do Gemini Live, ferramentas, protocolo
+  ui/               canvas, fontes, menus, teclado, tela de tarefas, feedback
+  display/          driver do SSD1681 e moldura retida na memória RTC
+  board/            energia, botões, RTC, SHTC3, bateria, regras de wake e sono
+  audio/            codec ES8311, captura e reprodução do assistente
+  net/              Wi-Fi, portal de configuração, configurações (NVS), HTTP
+  config/pins.h     pinagem da placa
+lib/es8311/         driver do codec
+gateway/            gateway Google Apps Script (ferramentas de tarefa, vault, agenda)
+docs/               contrato de tarefas, assistente, validação de energia, design e planos
+test/host/          testes em C++ e Python no PC, sem PlatformIO
+tools/              scripts de verificação, console serial, gravação app-only, fontes
+platformio.ini      perfis esp32-s3-devkitc-1 e battery
+partitions.csv      3 MiB de app e LittleFS
+```
 
 ## Limitações conhecidas
 
-- **Sem cartão SD ainda**: o slot existe (pinagem em `src/config/pins.h`),
-  mas o firmware só grava na flash interna; o espaço total de áudio é pequeno.
-- **Sem cartão SD**, cada nota compete por espaço com as demais — o
-  tempo gravável depende da taxa, espaço livre, reserva e overhead; não há
-  capacidade ilimitada por usar PSRAM ou sincronizar com o Drive.
-- **Refresh token do Google expira em 7 dias** se a tela de
-  consentimento OAuth do seu projeto ficar em modo "Testing" — publique
-  em produção (passo 4 acima) para evitar reautorizar toda semana.
-- **TLS sem verificação de certificado** (`setInsecure()`): como o
-  endpoint de transcrição é configurável pelo usuário, o firmware não
-  fixa uma CA específica nesses clientes. A conexão é cifrada, mas não
-  autentica o servidor por certificado; há risco de interceptação ativa,
-  inclusive de credenciais e áudio. Não trate esse modo como TLS validado.
-- **Validação física limitada:** feedback assíncrono e testes host não provam
-  resposta óptica instantânea, captura da primeira sílaba, corrente em deep
-  sleep ou autonomia. Consulte os registros de bancada antes de extrapolar.
+- **Sem garantia de autonomia** e sem medição de corrente (veja "Bateria").
+- **Relógio fixo em UTC-3** (`BRT3`): o RTC e a data na tela usam esse fuso sem
+  horário de verão. O fuso configurável no portal vale para o assistente, e o do
+  gateway define o que é "hoje" para as tarefas.
+- **Conflito do Obsidian Git:** o gateway recusa tudo sem escrever e a tela mostra
+  `conflito`; a solução é resolver no PC.
+- **Texto das tarefas só pelo PC ou pela voz:** sem teclado, os botões só concluem
+  e movem. Reabrir uma tarefa é editar o arquivo no PC.
+- **TLS sem verificação de certificado** (`setInsecure()`) nos clientes do
+  assistente e da consulta de modelos: a conexão é cifrada, mas não autentica o
+  servidor por certificado. Há risco de interceptação ativa, inclusive do token do
+  gateway e da chave Gemini. Não trate esse modo como TLS validado.
+- **Latência do e-paper:** o refresh parcial leva cerca de meio segundo e o completo
+  alguns segundos, conforme medições de driver do firmware antigo. Não é garantia
+  de resposta instantânea.
+- **Validação física limitada:** os testes host não provam o comportamento do
+  rádio, do painel nem do consumo.

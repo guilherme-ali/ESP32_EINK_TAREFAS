@@ -10,8 +10,19 @@ python "tools/check_project.py" --cppcheck
 
 O checker executa `git diff --check`, compila e executa os testes. Retorna `1`
 para falha de whitespace, compilação, teste ou lint solicitado. Não usa
-PlatformIO, upload serial, nem instala pacotes Python. As demais verificações
-(codec, e-paper, assistente, gateway) ficam em `python tools/check_integrations.py`.
+PlatformIO, upload serial, nem instala pacotes Python.
+
+## Runners
+
+| Comando | O que cobre |
+|---|---|
+| `python tools/check_project.py` | `http_client`, `model_probe` e `capture_session` (abaixo) |
+| `python test/host/todo_check.py` | Painel de tarefas: `todo_store` (interpretação do `todo_list` e cache em LittleFS), `refresh_policy` (janela, `fetchMinutes`, bateria, contagem de parciais), `assistant_context`, `edit_controller` e `todo_screen` (layout com lista vazia, 7 e mais de 7 itens, texto longo, acentos e offline) |
+| `python test/host/assistant_check.py` | Módulos do assistente: protocolo Live, WebSocket, esquema de ferramentas, runtime com adapters e o cliente do gateway (`todo_client`). Não executa PlatformIO |
+| `python tools/check_integrations.py` | Configurações (`settings`), codec, botões, portão de sono, nivelador, e-paper, feedback de escuta, conversor PCM, kit PowerShell, console serial, os dois runners acima e o trio do gateway (`npm run lint`, `npm test`, `npm run build`) |
+
+`todo_check.py` e `assistant_check.py` reutilizam o cJSON em `test/host/.build/v1.7.17/`
+(ou `CJSON_DIR`); rode `tools/check_project.py` antes para baixá-lo, se faltar.
 
 ## Código efetivamente testado
 
