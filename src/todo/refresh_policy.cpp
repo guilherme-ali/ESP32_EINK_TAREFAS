@@ -40,4 +40,17 @@ bool needFullRefresh(bool frameValid, uint32_t today, uint32_t lastFullDay, uint
   return !frameValid || today != lastFullDay || partials >= 8;
 }
 
+bool timerWakeShouldFetch(const RefreshConfig &cfg, int64_t nowEpoch, const Cache &cache, bool timeValid,
+                          bool configured) {
+  return configured && (!timeValid || shouldFetch(cfg, nowEpoch, cache));
+}
+
+RestRefresh restRefresh(const RtcDateTime &now, bool timeValid, bool frameValid, uint32_t lastFullDay,
+                        uint8_t partials, bool lastScreenWasHome) {
+  RestRefresh plan;
+  plan.dayKey = timeValid ? dayKey(now) : 0;
+  plan.full = !lastScreenWasHome || needFullRefresh(frameValid, plan.dayKey, lastFullDay, partials);
+  return plan;
+}
+
 } // namespace Todo

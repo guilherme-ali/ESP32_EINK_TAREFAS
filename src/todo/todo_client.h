@@ -8,6 +8,10 @@ namespace Todo {
 
 enum class EditOutcome : uint8_t { Saved, NotFound, Conflict, Failed };
 
+// URL do gateway com origem valida e token de pelo menos 32 caracteres: o mesmo criterio de
+// call() e de TodoJob::start.
+bool gatewayConfigured(const Settings &settings);
+
 // "t_" + tool + "_" + 8 hex minusculos, ate 80 caracteres, so [A-Za-z0-9_-].
 std::string requestId(const char *tool, uint32_t nonce);
 

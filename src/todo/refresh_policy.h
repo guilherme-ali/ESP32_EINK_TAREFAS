@@ -23,4 +23,18 @@ bool shouldFetch(const RefreshConfig &cfg, int64_t nowEpoch, const Cache &cache)
 
 bool needFullRefresh(bool frameValid, uint32_t today, uint32_t lastFullDay, uint8_t partials);
 
+// Wake por timer: busca com Wi-Fi e gateway configurados quando a ultima busca esta velha
+// (shouldFetch) ou o relogio e invalido (a busca tambem acerta a hora pelo NTP).
+bool timerWakeShouldFetch(const RefreshConfig &cfg, int64_t nowEpoch, const Cache &cache, bool timeValid,
+                          bool configured);
+
+// Refresh do repouso (sono e wake por timer). dayKey = 0 com RTC invalido; full quando
+// needFullRefresh pede ou quando a ultima tela nao era a Home.
+struct RestRefresh {
+  bool full;
+  uint32_t dayKey;
+};
+RestRefresh restRefresh(const RtcDateTime &now, bool timeValid, bool frameValid, uint32_t lastFullDay,
+                        uint8_t partials, bool lastScreenWasHome);
+
 } // namespace Todo

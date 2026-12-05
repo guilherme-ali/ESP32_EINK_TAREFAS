@@ -2,7 +2,6 @@
 #include <cstring>
 #include <utility>
 #include <new>
-#include "../assistant/live_protocol.h"
 
 namespace Todo {
 
@@ -14,6 +13,10 @@ struct TodoJob::Context {
   ConnectFn connect = nullptr;
   int64_t now = 0;
   std::atomic<bool> launched{false};
+  // Publicado (release) pelo worker logo antes do vTaskSuspend. No IDF 4.4 (FreeRTOS 10.2.1)
+  // eTaskGetState tambem devolve eSuspended para uma tarefa bloqueada sem prazo (ex.: espera
+  // de notificacao com portMAX_DELAY dentro do connect ou do TLS): so eSuspended nao prova o fim.
+  std::atomic<bool> finished{false};
   TaskHandle_t handle = nullptr;
   Todo::EditOutcome outcome = Todo::EditOutcome::Failed;
   Todo::Cache updated;
@@ -39,9 +42,7 @@ struct TodoJob::Context {
 
 bool TodoJob::start(Kind kind, const Settings &settings, const Todo::Cache &current, const std::string &text,
                     const char *section, ConnectFn connect, int64_t nowEpoch) {
-  std::string path;
-  if (!connect || (kind == Kind::Move && Todo::sectionIndex(section) < 0) ||
-      !Assistant::gatewayOrigin(settings.assistantGatewayUrl, path) || std::strlen(settings.assistantGatewayToken) < 32)
+  if (!connect || (kind == Kind::Move && Todo::sectionIndex(section) < 0) || !Todo::gatewayConfigured(settings))
     return false;
   if (context_) {
     if (!reap()) return false; // em andamento
@@ -71,14 +72,17 @@ void TodoJob::worker(void *arg) {
   auto *context = static_cast<Context *>(arg);
   while (!context->launched.load(std::memory_order_acquire)) vTaskDelay(1);
   context->execute();
+  context->finished.store(true, std::memory_order_release);
   vTaskSuspend(nullptr);
 }
 
 // Remove a tarefa ja suspensa (fim do trabalho). Devolve true se o resultado esta pronto.
+// Exige finished (acquire) alem de eSuspended: active() e take() passam sempre por aqui.
 bool TodoJob::reap() const {
   if (!context_) return false;
   if (context_->handle) {
-    if (eTaskGetState(context_->handle) != eSuspended) return false;
+    if (!context_->finished.load(std::memory_order_acquire) || eTaskGetState(context_->handle) != eSuspended)
+      return false;
     vTaskDelete(context_->handle);
     context_->handle = nullptr;
   }

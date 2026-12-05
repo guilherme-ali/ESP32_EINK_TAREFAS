@@ -44,23 +44,6 @@ void voiceLine(Canvas &canvas, int y, const char *text, const Font &font) {
     x += Canvas::charWidth(cp, font);
   }
 }
-
-// Sakamoto - dia da semana sem precisar de RTC com registrador proprio.
-int dayOfWeek(int y, int m, int d) {
-  static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
-  if (m < 3) y -= 1;
-  return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7; // 0=domingo
-}
-
-const char *kWeekdays[] = {"domingo",   "segunda-feira", "terca-feira", "quarta-feira",
-                            "quinta-feira", "sexta-feira", "sabado"};
-const char *kMonths[] = {"janeiro",   "fevereiro", "marco",    "abril",   "maio",     "junho",
-                          "julho",     "agosto",    "setembro", "outubro", "novembro", "dezembro"};
-
-void formatFullDate(const RtcDateTime &now, char *out, size_t outLen) {
-  int dow = dayOfWeek(now.year, now.month, now.day);
-  snprintf(out, outLen, "%s, %u de %s", kWeekdays[dow], now.day, kMonths[now.month - 1]);
-}
 } // namespace
 
 void paintVoiceState(Canvas &canvas, const char *title, const char *hint, bool listening) {
@@ -83,38 +66,6 @@ void paintVoiceState(Canvas &canvas, const char *title, const char *hint, bool l
   }
   voiceLine(canvas, 104, title, FONT_CLOCK);
   voiceLine(canvas, 157, hint, FONT_BODY);
-}
-
-void drawHome(Canvas &canvas, EPaperDisplay &epd, const RtcDateTime &now, bool timeValid,
-              int batteryPercent, bool showTempHumidity, bool hasTempHumidity, float tempC,
-              float humidity) {
-  canvas.clear(EPD_WHITE);
-
-  char clock[8];
-  snprintf(clock, sizeof(clock), timeValid ? "%02u:%02u" : "--:--", now.hour, now.minute);
-  centerText(canvas, 16, clock, EPD_BLACK, FONT_CLOCK);
-
-  if (timeValid) {
-    char dateLine[40];
-    formatFullDate(now, dateLine, sizeof(dateLine));
-    centerText(canvas, 64, dateLine, EPD_BLACK, FONT_BODY);
-  }
-
-  canvas.drawFastHLine(kMarginX, 84, kContentW, EPD_BLACK);
-
-  int y = 98;
-  char line[40];
-  snprintf(line, sizeof(line), "bateria: %d%%", batteryPercent);
-  canvas.drawText(kMarginX + 4, y, line, EPD_BLACK, FONT_BODY);
-  y += 18;
-
-  if (showTempHumidity && hasTempHumidity) {
-    snprintf(line, sizeof(line), "%.1fC  %.0f%% umidade", tempC, humidity);
-    canvas.drawText(kMarginX + 4, y, line, EPD_BLACK, FONT_BODY);
-  }
-
-  drawFooter(canvas, "PWR menu");
-  epd.displayPart();
 }
 
 void drawText(Canvas &canvas, EPaperDisplay &epd, const char *title, const char *body,

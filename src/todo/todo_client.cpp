@@ -86,10 +86,13 @@ std::string requestId(const char *tool, uint32_t nonce) {
   return id + hex;
 }
 
-std::string call(const Settings &settings, const char *tool, const std::string &argsJson, const std::string &id) {
+bool gatewayConfigured(const Settings &settings) {
   std::string path;
-  if (!Assistant::gatewayOrigin(settings.assistantGatewayUrl, path) || std::strlen(settings.assistantGatewayToken) < 32)
-    return errorEnvelope("NOT_CONFIGURED");
+  return Assistant::gatewayOrigin(settings.assistantGatewayUrl, path) && std::strlen(settings.assistantGatewayToken) >= 32;
+}
+
+std::string call(const Settings &settings, const char *tool, const std::string &argsJson, const std::string &id) {
+  if (!gatewayConfigured(settings)) return errorEnvelope("NOT_CONFIGURED");
   std::string payload = Assistant::gatewayRequest(settings.assistantGatewayToken, id, tool, argsJson);
   if (payload.empty()) return errorEnvelope("REQUEST_TOO_LARGE");
   std::string response;

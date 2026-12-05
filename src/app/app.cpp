@@ -1,12 +1,15 @@
 #include "app.h"
 #include "../ui/screens.h"
+#include "../ui/todo_screen.h"
 #include "../board/battery.h"
 #include "../board/boot_trace.h"
 #include "../audio/tone_test.h"
 #include "../net/model_probe.h"
 #include <cstdio>
 #include <cstring>
+#include <time.h>
 #include <esp_heap_caps.h>
+#include <LittleFS.h>
 #include "../assistant/live_protocol.h"
 
 namespace {
@@ -45,8 +48,7 @@ constexpr int kVolumeCount = sizeof(kVolumes) / sizeof(kVolumes[0]);
 const uint16_t kScreensaverTimeouts[] = {30, 60, 120, 300, 600};
 constexpr int kScreensaverTimeoutCount = sizeof(kScreensaverTimeouts) / sizeof(kScreensaverTimeouts[0]);
 
-// Menu raiz provisorio: a tela de tarefas entra em tarefa posterior.
-enum RootIdx { kRootWifi = 0, kRootSettings, kRootAbout, kRootCount };
+enum RootIdx { kRootRefresh = 0, kRootWifi, kRootSettings, kRootAbout, kRootCount };
 
 enum SettingsIdx {
   kSetMicGain = 0,
@@ -73,6 +75,7 @@ void App::begin(SleepRequestFn onSleepRequested, ConnectRequestFn onConnectReque
   onAssistantConnectRequested_ = onAssistantConnectRequested;
   onUiPrepare_ = onUiPrepare;
   screen_ = Screen::Home;
+  if (!Todo::loadCache(LittleFS, todo_)) Serial.println("[Todo] Sem cache valido; lista vazia ate a primeira busca.");
   if (!deferUi) { ensureUi(); drawHome(); }
   markActivity();
 }
@@ -111,7 +114,16 @@ void App::handleButtonOverflow() {
 }
 
 bool App::canSleep() const {
-  return !isAudioActive() && !feedback_.busy();
+  return !isAudioActive() && !feedback_.busy() && !todoJobRunning_;
+}
+
+bool App::lastScreenWasHome() const {
+  // Captura/feedback de voz desenham por cima da Home sem trocar screen_.
+  return screen_ == Screen::Home && uiPrepared_ && !feedbackRestorePending_ && !capturePending_;
+}
+
+bool App::todoConfigured(const Settings &cfg) {
+  return cfg.wifiNetworkCount > 0 && Todo::gatewayConfigured(cfg);
 }
 
 void App::markActivity() { lastActivityMs_ = millis(); }
@@ -161,22 +173,65 @@ bool App::ensureOnline() {
 // Desenho de cada tela
 // ---------------------------------------------------------------------
 
+void App::paintTodo(Canvas &canvas, const Todo::Cache &cache, const Settings &cfg, Rtc &rtc, Shtc3 &shtc3,
+                    bool updating) {
+  ScreenInputs in;
+  in.cache = &cache;
+  in.now = RtcDateTime();
+  in.timeValid = rtc.getDateTime(in.now) && in.now.year >= 2024;
+  in.configured = todoConfigured(cfg);
+  in.batteryPercent = Battery::readPercent();
+  in.showClimate = cfg.showTempHumidity;
+  in.tempC = in.humidity = 0;
+  in.hasClimate = cfg.showTempHumidity && shtc3.read(in.tempC, in.humidity);
+  TodoView view = buildTodoView(in);
+  if (updating) view.statusText = "atualizando...";
+  drawTodoScreen(canvas, view);
+}
+
 void App::drawHome() {
-  RtcDateTime now;
-  bool timeValid = rtc_.getDateTime(now) && now.year >= 2024;
-  int batteryPercent = Battery::readPercent();
+  paintTodo(canvas_, todo_, settingsStore_.get(), rtc_, shtc3_, todoJobRunning_);
+  epd_.displayPart();
+}
 
-  float tempC = 0, humidity = 0;
-  bool hasTempHumidity = shtc3_.read(tempC, humidity);
+// ---------------------------------------------------------------------
+// Lista de tarefas (TodoJob)
+// ---------------------------------------------------------------------
 
-  Screens::drawHome(canvas_, epd_, now, timeValid, batteryPercent,
-                     settingsStore_.get().showTempHumidity, hasTempHumidity, tempC, humidity);
+bool App::startTodoJob(Todo::TodoJob::Kind kind, const std::string &text, const char *section) {
+  const Settings &cfg = settingsStore_.get();
+  if (todoJobRunning_ || !todoConfigured(cfg)) return false;
+  if (!todoJob_.start(kind, cfg, todo_, text, section, onTodoConnect_, static_cast<int64_t>(time(nullptr)))) {
+    Serial.println("[Todo] Job recusado.");
+    return false;
+  }
+  todoJobRunning_ = true;
+  // Com restauracao de feedback pendente, o loop redesenha a Home (ja com "atualizando...").
+  if (screen_ == Screen::Home && !feedbackRestorePending_ && !capturePending_) goHome();
+  return true;
+}
+
+void App::serviceTodoJob() {
+  // Durante captura/assistente nao grava flash nem mexe no Wi-Fi: retira depois.
+  if (!todoJobRunning_ || isAudioActive()) return;
+  Todo::EditOutcome outcome = Todo::EditOutcome::Failed;
+  Todo::Cache updated;
+  if (!todoJob_.take(outcome, updated)) return;
+  todoJobRunning_ = false;
+  todo_ = std::move(updated);
+  const bool saved = Todo::saveCache(LittleFS, todo_);
+  wifiMgr_.disconnect();
+  Serial.printf("[Todo] job=%d status=%d itens=%u cache=%d\n", static_cast<int>(outcome),
+                static_cast<int>(todo_.status), static_cast<unsigned>(todo_.list.entries.size()), saved);
+  // Sem markActivity: um timeout vencido durante o job dorme logo depois deste redesenho.
+  if (screen_ == Screen::Home && !feedbackRestorePending_) goHome();
 }
 
 void App::drawRootMenu() {
   MenuItem items[kRootCount];
+  setItem(items[kRootRefresh], "Atualizar agora");
   setItem(items[kRootWifi], "Wi-Fi");
-  setItem(items[kRootSettings], "Configuracoes");
+  setItem(items[kRootSettings], "Configurações");
   setItem(items[kRootAbout], "Sobre");
 
   menu_.draw("Menu", items, kRootCount, rootSel_, "BOOT sel | PWR nav/volta");
@@ -307,7 +362,7 @@ void App::serviceAssistant() {
                   static_cast<unsigned long>(view.receivedAudioMs), static_cast<unsigned long>(view.playedAudioMs),
                   static_cast<unsigned long>(view.rebufferCount),
                   view.error, view.text);
-    wifiMgr_.disconnect();
+    if (!todoJobRunning_) wifiMgr_.disconnect(); // o TodoJob desconecta ao ser retirado
     screen_ = Screen::AssistantResult;
     ensureUi();
     Screens::drawText(canvas_, epd_, view.error[0] ? "Assistente: aviso" : "Assistente",
@@ -322,7 +377,7 @@ void App::serviceAssistant() {
 }
 
 void App::probeAssistantModels(bool configure) {
-  if (isAudioActive()) return;
+  if (isAudioActive() || todoJobRunning_) return;
   const Settings &cfg = settingsStore_.get();
   if (!cfg.sttApiKey[0] || !cfg.geminiFreeConfirmed) {
     Serial.println("[Assistant] Configure a chave e confirme o projeto gratuito no portal."); return;
@@ -415,6 +470,7 @@ void App::onButton(BtnId id, BtnAction action) {
     case Screen::RootMenu: onButtonRootMenu(id, action); break;
     case Screen::Settings: onButtonSettings(id, action); break;
     case Screen::About: onButtonAbout(id, action); break;
+    case Screen::Notice: onButtonNotice(id, action); break;
     case Screen::WifiMenu: onButtonWifiMenu(id, action); break;
     case Screen::WifiNetworkDetail: onButtonWifiNetworkDetail(id, action); break;
     case Screen::WifiScanList: onButtonWifiScanList(id, action); break;
@@ -424,16 +480,18 @@ void App::onButton(BtnId id, BtnAction action) {
 }
 
 void App::onButtonHome(BtnId id, BtnAction action) {
-  // BOOT curto fica sem acao ate a tela de tarefas existir.
-  if (id == BtnId::Boot && action == BtnAction::LongPress) {
-    startAssistant();
-  } else if (id == BtnId::Pwr) {
-    if (action == BtnAction::ShortClick) {
-      goRootMenu();
-    } else if (action == BtnAction::LongPress) {
-      if (onSleepRequested_) onSleepRequested_(); // nao retorna
+  if (id == BtnId::Boot) {
+    if (action == BtnAction::LongPress) {
+      startAssistant();
+    } else if (action == BtnAction::ShortClick) {
+      // O PressDown (ou o wake por BOOT) ja abriu a captura antecipada do assistente.
+      cancelPendingCapture();
+      startTodoJob(Todo::TodoJob::Kind::Refresh);
     }
+  } else if (id == BtnId::Pwr && action == BtnAction::LongPress) {
+    goRootMenu();
   }
+  // PWR curto: modo de edicao (Task 10).
 }
 
 void App::onButtonRootMenu(BtnId id, BtnAction action) {
@@ -449,7 +507,18 @@ void App::onButtonRootMenu(BtnId id, BtnAction action) {
   if (id != BtnId::Boot || action != BtnAction::ShortClick) return;
 
   switch (rootSel_) {
+    case kRootRefresh:
+      startTodoJob(Todo::TodoJob::Kind::Refresh); // screen_ ainda e o menu: goHome desenha uma vez
+      goHome();
+      break;
     case kRootWifi:
+      if (todoJobRunning_) {
+        // O job usa o radio em outra tarefa; scan, conexao manual e portal esperam.
+        screen_ = Screen::Notice;
+        Screens::drawText(canvas_, epd_, "Wi-Fi", "Atualizando a lista. Tente de novo em instantes.",
+                          "qualquer botao volta");
+        break;
+      }
       goWifiMenu();
       break;
     case kRootSettings:
@@ -501,6 +570,12 @@ void App::onButtonSettings(BtnId id, BtnAction action) {
 }
 
 void App::onButtonAbout(BtnId id, BtnAction action) {
+  (void)id;
+  if (action != BtnAction::ShortClick && action != BtnAction::LongPress) return;
+  goRootMenu();
+}
+
+void App::onButtonNotice(BtnId id, BtnAction action) {
   (void)id;
   if (action != BtnAction::ShortClick && action != BtnAction::LongPress) return;
   goRootMenu();
@@ -654,6 +729,7 @@ void App::onButtonKeyboardPassword(BtnId id, BtnAction action) {
 // ---------------------------------------------------------------------
 
 void App::loop() {
+  serviceTodoJob();
   if (capturePending_) return; // classify the wake gesture before UI work
   if (assistantJob_.active() || screen_ == Screen::AssistantBusy) { serviceAssistant(); return; }
   if (feedbackRestorePending_) { goHome(); return; }
@@ -661,17 +737,19 @@ void App::loop() {
 
   // Qualquer tela (inicial ou menus) dorme sozinha depois do tempo
   // configurado sem apertar botao - o objetivo e nao gastar bateria com a
-  // tela acesa mesmo se o usuario for embora no meio de um menu.
+  // tela acesa mesmo se o usuario for embora no meio de um menu. Com um
+  // TodoJob em andamento, espera ele ser retirado (cache salvo, Wi-Fi
+  // desligado, Home redesenhada) e so entao dorme.
   uint32_t timeoutMs = settingsStore_.get().screensaverTimeoutSec * 1000UL;
-  if (!diagnosticAwake_ && millis() - lastActivityMs_ >= timeoutMs) {
-    if (onSleepRequested_) onSleepRequested_(); // nao retorna
+  if (!diagnosticAwake_ && !todoJobRunning_ && millis() - lastActivityMs_ >= timeoutMs) {
+    if (onSleepRequested_) onSleepRequested_(); // prepara o sono; dorme no loop de main.cpp
   }
 }
 
 void App::diagnosticCommand(const String &command) {
   DiagnosticDone done{command};
   markActivity();
-  if (command == "wifi" && isAudioActive()) {
+  if (command == "wifi" && (isAudioActive() || todoJobRunning_)) {
     Serial.println("[Diag] Rede indisponivel durante captura ou operacao ativa.");
     return;
   }
@@ -747,6 +825,9 @@ void App::diagnosticCommand(const String &command) {
     Serial.printf("[Status] rota=%s assistente=%d live=%s gateway=%d heap=%u\n",
                   WiFi.status() == WL_CONNECTED ? "Wi-Fi" : "offline",
                   cfg.assistantEnabled, cfg.assistantModel, cfg.assistantGatewayUrl[0] != '\0', ESP.getFreeHeap());
+    Serial.printf("[Todo] configurado=%d job=%d status=%d itens=%u busca=%lld\n", todoConfigured(cfg),
+                  todoJobRunning_, static_cast<int>(todo_.status), static_cast<unsigned>(todo_.list.entries.size()),
+                  static_cast<long long>(todo_.fetchedAt));
   } else if (command == "battery") {
     Serial.printf("[Battery] percent=%d\n", Battery::readPercent());
   } else if (command == "stayawake 1") {
@@ -755,6 +836,7 @@ void App::diagnosticCommand(const String &command) {
     diagnosticAwake_ = false; Serial.println("[Diag] descanso normal restaurado");
   } else if (command == "wifi") {
     ensureOnline();
+    if (screen_ == Screen::Home) goHome(); // a tela "conectando" nao fica por cima da Home
   } else {
     Serial.println("[Diag] comandos: status | battery | stayawake 1/0 | wifi");
   }

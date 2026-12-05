@@ -47,6 +47,9 @@ static unsigned countTool(const char *tool) {
 }
 
 static void ids() {
+  CHECK(gatewayConfigured(configured()) && !gatewayConfigured(Settings()));
+  Settings shortToken = configured(); shortToken.assistantGatewayToken[31] = 0;
+  CHECK(!gatewayConfigured(shortToken));
   CHECK(requestId("todo_done", 0xABCDEF01) == "t_todo_done_abcdef01");
   const std::string id = requestId("todo.list/\"x", 1);
   CHECK(id.size() <= 80 && id == "t_todo_list__x_00000001");
@@ -157,6 +160,15 @@ static bool waitTake(TodoJob &job, EditOutcome &o, Cache &c) {
   for (int i = 0; i < 3000; ++i) { if (job.take(o, c)) return true; sleep(2); }
   return false;
 }
+static std::atomic<bool> holdConnect{false}, connectEntered{false};
+// IDF 4.4: uma espera sem prazo dentro do connect aparece como eSuspended no eTaskGetState.
+static bool connectBlockedLooksSuspended() {
+  setCurrentTaskState(eSuspended);
+  connectEntered = true;
+  while (holdConnect.load()) sleep(1);
+  setCurrentTaskState(eRunning);
+  return true;
+}
 static void jobCases() {
   Settings s = configured();
   TodoJob job;
@@ -205,6 +217,14 @@ static void jobCases() {
   CHECK(!job.start(TodoJob::Kind::Refresh, s, previous(), "", nullptr, nullptr, 1));
   CHECK(!job.start(TodoJob::Kind::Move, s, previous(), "A", "Outra", connectOk, 1));
   CHECK(waitTake(job, o, c) && c.fetchedAt == 900 && c.status == FetchStatus::Ok);
+  // eSuspended sem o fim do worker (finished) nao conta como resultado pronto.
+  reset(); gatewayBody = ok(kList); holdConnect = true; connectEntered = false;
+  CHECK(job.start(TodoJob::Kind::Refresh, s, previous(), "", nullptr, connectBlockedLooksSuspended, 950));
+  for (int i = 0; i < 3000 && !connectEntered; ++i) sleep(1);
+  CHECK(connectEntered);
+  for (int i = 0; i < 20; ++i) { CHECK(job.active() && !job.take(o, c)); sleep(1); }
+  holdConnect = false;
+  CHECK(waitTake(job, o, c) && o == EditOutcome::Saved && c.fetchedAt == 950);
   reset(); // sem tarefas vivas
 }
 

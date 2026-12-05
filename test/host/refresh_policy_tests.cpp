@@ -58,11 +58,41 @@ static void testFull() {
   CHECK(needFullRefresh(true, 20261204, 20261204, 8));
 }
 
+static void testTimerFetch() {
+  const RefreshConfig cfg = {30, 120, 7, 23};
+  Cache fresh;
+  fresh.status = FetchStatus::Ok;
+  fresh.fetchedAt = 1000000;
+  CHECK(!timerWakeShouldFetch(cfg, 1000000 + 60, fresh, true, true));        // busca recente
+  CHECK(timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, true));   // fetchMinutes vencido
+  CHECK(timerWakeShouldFetch(cfg, 1000000 + 60, fresh, false, true));        // relogio invalido: NTP
+  CHECK(timerWakeShouldFetch(cfg, 1000000, Cache(), true, true));            // nunca buscou
+  CHECK(!timerWakeShouldFetch(cfg, 1000000, Cache(), false, false));         // sem Wi-Fi/gateway
+  CHECK(!timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, false));
+}
+
+static void testRest() {
+  // Mesmo dia, Home na tela, 7 parciais: parcial com a chave do dia.
+  RestRefresh r = restRefresh(at(14, 0), true, true, 20261204, 7, true);
+  CHECK(!r.full && r.dayKey == 20261204u);
+  CHECK(restRefresh(at(14, 0), true, true, 20261204, 8, true).full);   // 9a atualizacao
+  CHECK(restRefresh(at(14, 0), true, true, 20261203, 0, true).full);   // primeira do dia
+  CHECK(restRefresh(at(14, 0), true, false, 20261204, 0, true).full);  // moldura invalida
+  CHECK(restRefresh(at(14, 0), true, true, 20261204, 0, false).full);  // vinha de outra tela
+  // RTC invalido: dayKey 0; completo ate a moldura guardar fullDay 0, depois parcial.
+  r = restRefresh(at(14, 0), false, true, 20261204, 0, true);
+  CHECK(r.full && r.dayKey == 0u);
+  r = restRefresh(at(14, 0), false, true, 0, 3, true);
+  CHECK(!r.full && r.dayKey == 0u);
+}
+
 int main() {
   testDayKey();
   testWake();
   testFetch();
   testFull();
+  testTimerFetch();
+  testRest();
   if (failures) { std::printf("%d falha(s)\n", failures); return 1; }
   std::printf("refresh_policy_tests: OK\n");
   return 0;

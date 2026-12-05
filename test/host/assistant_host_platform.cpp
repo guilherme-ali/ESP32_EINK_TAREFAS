@@ -96,6 +96,9 @@ struct AssistantHostTask {
   bool deleted = false;
 };
 static thread_local TaskHandle_t currentTask = nullptr;
+namespace AssistantHost {
+void setCurrentTaskState(eTaskState state) { if (currentTask) currentTask->state = state; }
+} // namespace AssistantHost
 int xTaskCreatePinnedToCore(void (*fn)(void *), const char *name, unsigned stack, void *arg, unsigned, TaskHandle_t *out, int) {
   if (!strcmp(name, "as_audio")) AssistantHost::audioStackBytes = stack;
   int n = ++AssistantHost::taskCount;

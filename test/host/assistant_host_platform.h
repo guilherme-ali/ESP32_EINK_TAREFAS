@@ -150,6 +150,8 @@ extern std::atomic<bool> eofAfterSetup, eofAfterEnd, eofAfterToolResponse;
 extern std::atomic<bool> wireTailRead;
 void reset();
 void sleep(unsigned ms);
+// Simula o IDF 4.4: tarefa bloqueada sem prazo aparece como eSuspended no eTaskGetState.
+void setCurrentTaskState(eTaskState state);
 std::vector<std::string> messages();
 bool connectCallback();
 }
