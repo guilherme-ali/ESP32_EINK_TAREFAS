@@ -1,10 +1,14 @@
 #include "todo_job.h"
 #include <cstring>
+#include <utility>
 #include <new>
+#include "../assistant/live_protocol.h"
+
+namespace Todo {
 
 struct TodoJob::Context {
   Kind kind = Kind::Refresh;
-  Settings settings;
+  Settings settings; // minimo: so URL e token do gateway (sem Wi-Fi/chaves do usuario)
   Todo::Cache cache;
   std::string text, section;
   ConnectFn connect = nullptr;
@@ -16,7 +20,7 @@ struct TodoJob::Context {
   ~Context() { std::memset(settings.assistantGatewayToken, 0, sizeof(settings.assistantGatewayToken)); }
 
   void execute() {
-    updated = cache;
+    updated = std::move(cache);
     if (!connect || !connect()) {
       updated.status = Todo::FetchStatus::Offline;
       updated.attemptAt = now;
@@ -35,16 +39,20 @@ struct TodoJob::Context {
 
 bool TodoJob::start(Kind kind, const Settings &settings, const Todo::Cache &current, const std::string &text,
                     const char *section, ConnectFn connect, int64_t nowEpoch) {
+  std::string path;
+  if (!connect || (kind == Kind::Move && Todo::sectionIndex(section) < 0) ||
+      !Assistant::gatewayOrigin(settings.assistantGatewayUrl, path) || std::strlen(settings.assistantGatewayToken) < 32)
+    return false;
   if (context_) {
     if (!reap()) return false; // em andamento
     delete context_;           // resultado anterior nunca retirado: descartado
     context_ = nullptr;
   }
-  if (!connect || (kind == Kind::Move && Todo::sectionIndex(section) < 0)) return false;
   Context *context = new (std::nothrow) Context;
   if (!context) return false;
   context->kind = kind;
-  context->settings = settings;
+  std::strncpy(context->settings.assistantGatewayUrl, settings.assistantGatewayUrl, sizeof(context->settings.assistantGatewayUrl) - 1);
+  std::strncpy(context->settings.assistantGatewayToken, settings.assistantGatewayToken, sizeof(context->settings.assistantGatewayToken) - 1);
   context->cache = current;
   context->text = text;
   context->section = section ? section : "";
@@ -82,8 +90,10 @@ bool TodoJob::active() const { return context_ && !reap(); }
 bool TodoJob::take(Todo::EditOutcome &outcome, Todo::Cache &updated) {
   if (!context_ || !reap()) return false;
   outcome = context_->outcome;
-  updated = context_->updated;
+  updated = std::move(context_->updated);
   delete context_;
   context_ = nullptr;
   return true;
 }
+
+} // namespace Todo

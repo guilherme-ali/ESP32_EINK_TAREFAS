@@ -12,12 +12,19 @@
 //  - Refresh: conecta e chama refreshTodo; outcome = Saved se o status for Ok, Failed senao.
 //  - Sem conexao (qualquer Kind): outcome = Failed e cache atual com status = Offline e
 //    attemptAt = agora; lista e fetchedAt intactos.
+namespace Todo {
+
 class TodoJob {
 public:
+  TodoJob() = default;
+  TodoJob(const TodoJob &) = delete;
+  TodoJob &operator=(const TodoJob &) = delete;
+
   using ConnectFn = bool (*)();
   enum class Kind { Refresh, Done, Move };
 
-  // Falso se ja ha um job em andamento, a configuracao e invalida ou faltou memoria/tarefa.
+  // Falso se ja ha um job em andamento, connect/secao/URL/token do gateway sao invalidos ou faltou
+  // memoria/tarefa. Um start rejeitado nunca descarta um resultado ja pronto.
   bool start(Kind kind, const Settings &settings, const Todo::Cache &current, const std::string &text,
              const char *section, ConnectFn connect, int64_t nowEpoch);
   bool active() const;
@@ -30,3 +37,5 @@ private:
   static void worker(void *arg);
   bool reap() const;
 };
+
+} // namespace Todo

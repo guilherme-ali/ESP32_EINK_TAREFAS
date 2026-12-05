@@ -1,4 +1,4 @@
-#include "../../src/todo/todo_client.h"
+#include "../../src/todo/todo_job.h"
 #include <iostream>
 using namespace AssistantHost;
 using namespace Todo;
@@ -32,6 +32,18 @@ static std::string idOf(const std::string &request) {
   CHECK(p != std::string::npos);
   const size_t b = p + 6;
   return request.substr(b, request.find('"', b) - b);
+}
+
+static std::string lastPost() {
+  std::string out;
+  for (const auto &r : requests) if (r.compare(0, 5, "POST ") == 0) out = r;
+  return out;
+}
+static unsigned countTool(const char *tool) {
+  unsigned n = 0;
+  const std::string needle = std::string("\"tool\":\"") + tool + "\"";
+  for (const auto &r : requests) if (r.compare(0, 5, "POST ") == 0 && r.find(needle) != std::string::npos) ++n;
+  return n;
 }
 
 static void ids() {
@@ -110,10 +122,10 @@ static void doneCases() {
   CHECK(done(fail("UNAUTHORIZED")) == EditOutcome::Failed);
   // Argumentos enviados: items com um texto.
   done(ok("{\"done\":[\"Comprar pao\"]}"), "Comprar pao");
-  bool seen = false;
-  for (const auto &r : requests) if (r.compare(0, 5, "POST ") == 0) {
-    seen = r.find("todo_done") != std::string::npos && r.find("Comprar pao") != std::string::npos; }
-  CHECK(seen);
+  CHECK(lastPost().find("\"tool\":\"todo_done\"") != std::string::npos);
+  CHECK(lastPost().find("\"args\":{\"items\":[\"Comprar pao\"]}") != std::string::npos);
+  done(ok("{\"done\":[\"x\"]}"), "Tarefa \"q\" \\ fim");
+  CHECK(lastPost().find("\"args\":{\"items\":[\"Tarefa \\\"q\\\" \\\\ fim\"]}") != std::string::npos);
   reset(); gatewayFailAll = true;
   CHECK(doneTask(configured(), "X") == EditOutcome::Failed);
 }
@@ -132,14 +144,72 @@ static void moveCases() {
   CHECK(moveCase(fail("INTERNAL")) == EditOutcome::Failed);
   CHECK(moveCase(ok("{}"), "Outra") == EditOutcome::Failed && requests.empty());
   moveCase(ok("{\"moved\":{}}"), "Mestrado");
-  bool seen = false;
-  for (const auto &r : requests) if (r.compare(0, 5, "POST ") == 0) {
-    seen = r.find("todo_move") != std::string::npos && r.find("Mestrado") != std::string::npos; }
-  CHECK(seen);
+  CHECK(lastPost().find("\"tool\":\"todo_move\"") != std::string::npos);
+  CHECK(lastPost().find("\"args\":{\"item\":\"Revisar relatorio\",\"section\":\"Mestrado\"}") != std::string::npos);
+  reset(); gatewayBody = ok("{\"moved\":{}}");
+  moveTask(configured(), "A \"b\" \\", "Casa");
+  CHECK(lastPost().find("\"args\":{\"item\":\"A \\\"b\\\" \\\\\",\"section\":\"Casa\"}") != std::string::npos);
+}
+
+static bool connectOk() { return true; }
+static bool connectFail() { return false; }
+static bool waitTake(TodoJob &job, EditOutcome &o, Cache &c) {
+  for (int i = 0; i < 3000; ++i) { if (job.take(o, c)) return true; sleep(2); }
+  return false;
+}
+static void jobCases() {
+  Settings s = configured();
+  TodoJob job;
+  EditOutcome o = EditOutcome::Saved; Cache c;
+  // Refresh ok.
+  reset(); gatewayBody = ok(kList);
+  CHECK(job.start(TodoJob::Kind::Refresh, s, previous(), "", nullptr, connectOk, 500));
+  CHECK(job.active());
+  CHECK(!job.start(TodoJob::Kind::Refresh, s, previous(), "", nullptr, connectOk, 500)); // ja ativo
+  CHECK(waitTake(job, o, c));
+  CHECK(o == EditOutcome::Saved && c.status == FetchStatus::Ok && c.fetchedAt == 500 && c.list.entries.size() == 3);
+  CHECK(!job.take(o, c) && !job.active()); // exatamente uma vez
+  // Sem conexao: lista intacta, Offline, attemptAt = agora, nenhum pedido.
+  reset();
+  CHECK(job.start(TodoJob::Kind::Refresh, s, previous(), "", nullptr, connectFail, 600));
+  CHECK(waitTake(job, o, c));
+  CHECK(o == EditOutcome::Failed && c.status == FetchStatus::Offline && c.attemptAt == 600 && c.fetchedAt == 100);
+  CHECK(c.list.entries.size() == 1 && c.list.entries[0].text == "Antiga" && requests.empty());
+  // Done com notFound: cache intacto e sem todo_list.
+  reset(); gatewayBody = ok("{\"done\":[],\"notFound\":[\"X\"],\"ambiguous\":[]}");
+  Cache before = previous();
+  CHECK(job.start(TodoJob::Kind::Done, s, before, "X", nullptr, connectOk, 700));
+  CHECK(waitTake(job, o, c));
+  CHECK(o == EditOutcome::NotFound && c.status == before.status && c.fetchedAt == 100 && c.attemptAt == 0);
+  CHECK(c.list.entries.size() == 1 && countTool("todo_done") == 1 && countTool("todo_list") == 0);
+  // Done Saved: segue um todo_list.
+  reset(); gatewayBodies.push_back(ok("{\"done\":[\"X\"]}")); gatewayBodies.push_back(ok(kList));
+  CHECK(job.start(TodoJob::Kind::Done, s, previous(), "X", nullptr, connectOk, 800));
+  CHECK(waitTake(job, o, c));
+  CHECK(o == EditOutcome::Saved && c.status == FetchStatus::Ok && c.fetchedAt == 800 && c.list.entries.size() == 3);
+  CHECK(countTool("todo_done") == 1 && countTool("todo_list") == 1);
+  // Move Saved + refresh.
+  reset(); gatewayBodies.push_back(ok("{\"moved\":{}}")); gatewayBodies.push_back(ok(kList));
+  CHECK(job.start(TodoJob::Kind::Move, s, previous(), "Revisar relatorio", "Casa", connectOk, 850));
+  CHECK(waitTake(job, o, c));
+  CHECK(o == EditOutcome::Saved && countTool("todo_move") == 1 && countTool("todo_list") == 1);
+  // Argumentos invalidos: start recusa, sem tocar na rede, e nao perde resultado pronto.
+  reset(); gatewayBody = ok(kList);
+  CHECK(job.start(TodoJob::Kind::Refresh, s, previous(), "", nullptr, connectOk, 900));
+  for (int i = 0; i < 3000 && job.active(); ++i) sleep(2);
+  Settings none; Settings noToken = configured(); noToken.assistantGatewayToken[0] = 0;
+  Settings badUrl = configured(); strcpy(badUrl.assistantGatewayUrl, "http://evil.example/x");
+  CHECK(!job.start(TodoJob::Kind::Refresh, none, previous(), "", nullptr, connectOk, 1));
+  CHECK(!job.start(TodoJob::Kind::Refresh, noToken, previous(), "", nullptr, connectOk, 1));
+  CHECK(!job.start(TodoJob::Kind::Refresh, badUrl, previous(), "", nullptr, connectOk, 1));
+  CHECK(!job.start(TodoJob::Kind::Refresh, s, previous(), "", nullptr, nullptr, 1));
+  CHECK(!job.start(TodoJob::Kind::Move, s, previous(), "A", "Outra", connectOk, 1));
+  CHECK(waitTake(job, o, c) && c.fetchedAt == 900 && c.status == FetchStatus::Ok);
+  reset(); // sem tarefas vivas
 }
 
 int main() {
-  ids(); refresh(); retry(); doneCases(); moveCases();
+  ids(); refresh(); retry(); doneCases(); moveCases(); jobCases();
   std::cout << "todo_client: " << checks << " verificacoes OK\n";
   return 0;
 }
