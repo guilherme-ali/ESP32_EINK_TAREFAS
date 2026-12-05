@@ -17,7 +17,8 @@ const char *stringField(const cJSON *json, const char *key);
 bool trueField(const cJSON *json, const char *key);
 bool allowedModel(const char *model, bool freeConfirmed);
 std::string setupJson(const char *model, bool freeConfirmed, const char *timeZone,
-                      int64_t utcEpoch, bool toolsEnabled);
+                      int64_t utcEpoch, bool toolsEnabled,
+                      const std::string &extraContext = "");
 std::string activityJson(bool start);
 std::string audioJson(const uint8_t *pcm, size_t length);
 std::string toolResponseJson(const std::string &id, const std::string &name, const std::string &result);

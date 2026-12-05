@@ -111,6 +111,12 @@ static void jsonTests() {
     CHECK(printJson(field(field(j.get(), "setup"), "tools")).find("BLOCKING") != std::string::npos);
     CHECK(printJson(j.get()).find("thinking") == std::string::npos);
   }
+  {
+    auto withCtx = json(setupJson("gemini-4-live", true, "America/Sao_Paulo", 0, true, "CTX-TESTE"));
+    CHECK(printJson(field(field(withCtx.get(), "setup"), "systemInstruction")).find("CTX-TESTE") != std::string::npos);
+    auto noTools = json(setupJson("gemini-4-live", true, "America/Sao_Paulo", 0, false, "CTX-TESTE"));
+    CHECK(printJson(field(field(noTools.get(), "setup"), "systemInstruction")).find("CTX-TESTE") == std::string::npos);
+  }
   auto start = json(activityJson(true)), end = json(activityJson(false));
   CHECK(cJSON_IsObject(field(field(start.get(), "realtimeInput"), "activityStart")));
   CHECK(cJSON_IsObject(field(field(end.get(), "realtimeInput"), "activityEnd")));

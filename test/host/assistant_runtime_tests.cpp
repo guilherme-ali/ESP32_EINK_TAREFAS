@@ -153,6 +153,37 @@ static void toolsAndCancellation() {
     CHECK(responses == 1); ack(job);
   }
 }
+static void todoToolChangesList() {
+  ++cases;
+  const std::string envelope = "{\"version\":1,\"id\":\"@ID@\",\"ok\":true,\"result\":";
+  struct Case { const char *name, *args, *body; bool changed; const char *text, *section; };
+  const Case cases_[] = {
+    {"todo_add", "{\"section\":\"Casa\",\"items\":[\"Comprar pão\"]}",
+     "{\"added\":[\"Comprar pão\"],\"alreadyOpen\":[],\"commit\":\"c1\",\"reconciled\":false}", true, "Comprar pão", "Casa"},
+    {"todo_add", "{\"section\":\"Trabalho\",\"items\":[\"Revisar relatório\",\"Trocar lâmpada\"]}",
+     "{\"added\":[\"Revisar relatório\",\"Trocar lâmpada\"],\"alreadyOpen\":[]}", true, "Trocar lâmpada", "Trabalho"},
+    {"todo_add", "{\"section\":\"Casa\",\"items\":[\"Comprar pão\"]}",
+     "{\"added\":[],\"alreadyOpen\":[\"Comprar pão\"]}", true, "", ""},
+    {"todo_done", "{\"items\":[\"Comprar pão\"]}", "{\"done\":[\"Comprar pão\"],\"notFound\":[],\"ambiguous\":[]}", true, "", ""},
+    {"todo_list", "{}", "{\"date\":\"2026-12-04\",\"sections\":[]}", false, "", ""},
+  };
+  for (const auto &c : cases_) {
+    for (int okMode = 0; okMode < 2; ++okMode) {
+      reset(); Settings s; configureGateway(s); AudioCodec codec; AssistantJob job;
+      afterToolResponse = afterEnd;
+      afterEnd = std::string("{\"toolCall\":{\"functionCalls\":[{\"id\":\"t1\",\"name\":\"") + c.name + "\",\"args\":" + c.args + "}]}}";
+      gatewayBody = okMode ? envelope + c.body + "}"
+                           : "{\"version\":1,\"id\":\"@ID@\",\"ok\":false,\"error\":{\"code\":\"X\",\"message\":\"falha\"}}";
+      CHECK(job.start(s, codec, connectCallback)); CHECK(wait([] { return captureReads >= 4; })); job.release();
+      auto snap = finish(job);
+      CHECK(snap.state == AssistantJob::State::Done);
+      CHECK(snap.todoChanged == (okMode && c.changed));
+      CHECK(std::string(snap.lastAddedText) == (okMode ? c.text : ""));
+      CHECK(std::string(snap.lastAddedSection) == (okMode ? c.section : ""));
+      ack(job);
+    }
+  }
+}
 static bool neverStop(void *) { return false; }
 static void gatewayRedirectTransport() {
   ++cases;
@@ -562,7 +593,7 @@ int main() {
   const std::string challenge = "dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
   uint8_t digest[20]; CHECK(!mbedtls_sha1_ret(reinterpret_cast<const unsigned char *>(challenge.data()), challenge.size(), digest));
   CHECK(base64(digest, 20) == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
-  preservationAndAudioOnly(); earlyAudio(); configurationAndResources(); failuresAndTimeouts(); toolsAndCancellation(); gatewayRedirectTransport(); timeLimitsAndRedaction();
+  preservationAndAudioOnly(); earlyAudio(); configurationAndResources(); failuresAndTimeouts(); toolsAndCancellation(); todoToolChangesList(); gatewayRedirectTransport(); timeLimitsAndRedaction();
   delayedAudioPlayback(); longBufferedAudio();
   adoptedPrefixAndRelease(); adoptedStoppedAndStreamingDrain(); adoptedFailuresAndCancellation(); adoptedThirtySecondLimit();
   adoptedResponseBackpressure();

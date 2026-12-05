@@ -69,7 +69,8 @@ static bool put(cJSON *p, const char *key, cJSON *value) {
   if (!p || !cJSON_AddItemToObject(p, key, value)) { cJSON_Delete(value); return false; }
   return true;
 }
-std::string setupJson(const char *model, bool confirmed, const char *zone, int64_t epoch, bool tools) {
+std::string setupJson(const char *model, bool confirmed, const char *zone, int64_t epoch, bool tools,
+                      const std::string &extraContext) {
   if (!allowedModel(model, confirmed) || !zone || strlen(zone) > 63) return "";
   for (const char *p = zone; *p; ++p)
     if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
@@ -95,6 +96,7 @@ std::string setupJson(const char *model, bool confirmed, const char *zone, int64
       ". Converta ao fuso ao interpretar datas relativas; ferramentas exigem RFC3339 com offset correto. ";
   } else instruction += "CONTEXTO: relógio inválido. Não invente hoje/amanhã ou data relativa; peça data absoluta e fuso. ";
   if (!tools) instruction += "Gateway não configurado; informe indisponibilidade das ações. ";
+  else if (!extraContext.empty()) instruction += extraContext;
   Json gen(cJSON_CreateObject(), cJSON_Delete), sys(cJSON_CreateObject(), cJSON_Delete);
   Json parts(cJSON_CreateArray(), cJSON_Delete), part(cJSON_CreateObject(), cJSON_Delete);
   Json modes(cJSON_CreateArray(), cJSON_Delete), realtime(cJSON_CreateObject(), cJSON_Delete);

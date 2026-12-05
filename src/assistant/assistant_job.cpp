@@ -37,7 +37,7 @@ struct AssistantJob::Impl {
   AudioCodec *codec;
   CaptureSession *captureSession = nullptr; // audio task owns consumption/end
   ConnectFn connect;
-  std::string key, model, gateway, token, zone;
+  std::string key, model, gateway, token, zone, context;
   uint8_t *capture = nullptr, *incoming = nullptr, *output = nullptr;
   std::atomic<size_t> captured{0}, produced{0}, consumed{0};
   std::atomic<bool> released{false}, cancelled{false}, captureDone{false};
@@ -104,6 +104,26 @@ struct AssistantJob::Impl {
   AssistantJob::Telemetry metrics() const {
     portENTER_CRITICAL(&telemetryMux); const auto copy = telemetry; portEXIT_CRITICAL(&telemetryMux);
     return copy;
+  }
+  // Chamado quando o resultado de uma ferramenta chega: marca a lista de tarefas como alterada.
+  void noteTodoResult(const Call &call) {
+    const std::string &n = call.name;
+    if (n != "todo_add" && n != "todo_done" && n != "todo_move" && n != "shopping_add") return;
+    Assistant::Json envelope = Assistant::parseJson(call.result.data(), call.result.size(), Assistant::kGatewayLimit);
+    if (!envelope || !Assistant::trueField(envelope.get(), "ok")) return;
+    const char *lastText = nullptr, *lastSection = nullptr;
+    Assistant::Json args(nullptr, cJSON_Delete);
+    if (n == "todo_add") {
+      const cJSON *added = Assistant::field(Assistant::field(envelope.get(), "result"), "added");
+      const int count = cJSON_IsArray(added) ? cJSON_GetArraySize(added) : 0;
+      const cJSON *last = count ? cJSON_GetArrayItem(added, count - 1) : nullptr;
+      args = Assistant::parseJson(call.args.data(), call.args.size(), Assistant::kGatewayLimit);
+      const char *section = Assistant::stringField(args.get(), "section");
+      if (cJSON_IsString(last) && last->valuestring && *last->valuestring && *section) {
+        lastText = last->valuestring; lastSection = section;
+      }
+    }
+    owner->noteTodo(lastText, lastSection);
   }
   ~Impl() {
     if (!key.empty()) std::fill(key.begin(), key.end(), '\0');
@@ -255,6 +275,16 @@ void AssistantJob::status(State state, const char *detail, const char *error) {
   }
   portEXIT_CRITICAL(&mux_);
 }
+// lastText/lastSection nulos: so marca a lista como alterada.
+void AssistantJob::noteTodo(const char *lastText, const char *lastSection) {
+  portENTER_CRITICAL(&mux_);
+  view_.todoChanged = true;
+  if (lastText && lastSection) {
+    copyText(view_.lastAddedText, sizeof(view_.lastAddedText), lastText);
+    copyText(view_.lastAddedSection, sizeof(view_.lastAddedSection), lastSection);
+  }
+  portEXIT_CRITICAL(&mux_);
+}
 void AssistantJob::appendText(const char *text) {
   std::string safe = Assistant::redact(text, impl_->key, impl_->token);
   portENTER_CRITICAL(&mux_);
@@ -262,7 +292,8 @@ void AssistantJob::appendText(const char *text) {
   if (room > 1) copyText(view_.text + n, room, safe.c_str());
   portEXIT_CRITICAL(&mux_);
 }
-bool AssistantJob::start(const Settings &s, AudioCodec &codec, ConnectFn connect, CaptureSession *capture) {
+bool AssistantJob::start(const Settings &s, AudioCodec &codec, ConnectFn connect, CaptureSession *capture,
+                         const std::string &context) {
   reap();
   if (impl_) return false;
   portENTER_CRITICAL(&mux_); view_ = Snapshot{}; portEXIT_CRITICAL(&mux_);
@@ -284,7 +315,7 @@ bool AssistantJob::start(const Settings &s, AudioCodec &codec, ConnectFn connect
   impl_ = p;
   p->captureSession = capture;
   p->key = s.sttApiKey; p->model = s.assistantModel; p->gateway = s.assistantGatewayUrl;
-  p->token = s.assistantGatewayToken; p->zone = s.assistantTimeZone;
+  p->token = s.assistantGatewayToken; p->zone = s.assistantTimeZone; p->context = context;
   p->playbackVolume = s.speakerVolumePercent;
   p->startedUs = assistantMonotonicUs();
   p->telemetry.turnId = nextTurnId.fetch_add(1, std::memory_order_relaxed);
@@ -652,7 +683,7 @@ void AssistantJob::networkTask(void *ptr) {
     }
     if (!ready && !Impl::stopped(p)) p->fail(socket.error());
     if (ready && !Impl::stopped(p)) {
-      std::string json = setupJson(p->model.c_str(), true, p->zone.c_str(), static_cast<int64_t>(time(nullptr)), p->tools);
+      std::string json = setupJson(p->model.c_str(), true, p->zone.c_str(), static_cast<int64_t>(time(nullptr)), p->tools, p->context);
       ready = socket.send(json); setupBegin = millis();
       if (!ready) p->fail(socket.error());
     }
@@ -720,6 +751,7 @@ void AssistantJob::networkTask(void *ptr) {
       if (p->work.load(std::memory_order_acquire) == Impl::Complete) {
         auto &call = p->calls[p->workIndex];
         call.result = p->workResult;
+        p->noteTodoResult(call);
         p->workResult.clear(); p->workPayload.assign(p->workPayload.size(), '\0'); p->workPayload.clear();
         p->work.store(Impl::Empty, std::memory_order_release);
       }

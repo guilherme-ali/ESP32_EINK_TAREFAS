@@ -1,6 +1,7 @@
 #pragma once
 #include "platform.h"
 #include <atomic>
+#include <string>
 
 class CaptureSession;
 
@@ -28,6 +29,10 @@ public:
     uint32_t capturedMs = 0;
     uint32_t receivedAudioMs = 0, playedAudioMs = 0, rebufferCount = 0;
     bool released = false, finished = false;
+    // Algum todo_add/todo_done/todo_move/shopping_add voltou ok; lastAdded* so muda com todo_add que adicionou.
+    bool todoChanged = false;
+    char lastAddedText[256] = {};
+    char lastAddedSection[16] = {};
     Telemetry telemetry;
   };
   AssistantJob() = default;
@@ -37,7 +42,8 @@ public:
   // start takes responsibility for end(), including failures; keep it alive
   // and do not reuse it until finished. release stops ingress and drains the
   // accepted prefix.
-  bool start(const Settings &, AudioCodec &, ConnectFn, CaptureSession *capture = nullptr);
+  bool start(const Settings &, AudioCodec &, ConnectFn, CaptureSession *capture = nullptr,
+             const std::string &context = "");
   void release(bool physicalButton = false);
   void cancel();
   bool active() const;
@@ -51,6 +57,7 @@ private:
   void reap();
   void status(State, const char *detail, const char *error = nullptr);
   void appendText(const char *text);
+  void noteTodo(const char *lastText, const char *lastSection);
   static void audioTask(void *);
   static void networkTask(void *);
   static void gatewayTask(void *);

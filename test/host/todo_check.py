@@ -40,6 +40,7 @@ def main():
 
     suite("todo_store_tests", [ROOT / "src/todo/todo_store.cpp", HOST / "todo_store_tests.cpp"])
     suite("refresh_policy_tests", [ROOT / "src/todo/refresh_policy.cpp", HOST / "refresh_policy_tests.cpp"])
+    suite("assistant_context_tests", [ROOT / "src/todo/assistant_context.cpp", ROOT / "src/todo/todo_store.cpp", HOST / "assistant_context_tests.cpp"])
     suite("edit_controller_tests", [ROOT / "src/todo/edit_controller.cpp", HOST / "edit_controller_tests.cpp"])
     screen_exe = BUILD / ("todo_screen_tests" + suffix)
     run([cxx, "-std=c++11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Itest/host/epaper_stubs", "-Isrc",

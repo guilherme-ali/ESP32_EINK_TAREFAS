@@ -1,5 +1,6 @@
 #include "app.h"
 #include "../ui/screens.h"
+#include "../todo/assistant_context.h"
 #include "../ui/todo_screen.h"
 #include <vector>
 #include "../board/battery.h"
@@ -442,7 +443,7 @@ void App::startAssistant() {
     return;
   }
   assistantJob_.start(settingsStore_.get(), codec_, onAssistantConnectRequested_,
-                      capturePending_ ? &capture_ : nullptr);
+                      capturePending_ ? &capture_ : nullptr, Todo::assistantContext(todo_));
   capturePending_ = false;
   screen_ = Screen::AssistantBusy;
   assistantLastDrawMs_ = millis() - 2000;
@@ -482,6 +483,15 @@ void App::serviceAssistant() {
     Screens::drawText(canvas_, epd_, view.error[0] ? "Assistente: aviso" : "Assistente",
                       message.c_str(), "Segure BOOT: falar | PWR: sair");
     markActivity();
+    if (view.todoChanged) {
+      if (view.lastAddedText[0] && view.lastAddedSection[0]) {
+        todo_.lastAddedText = view.lastAddedText;
+        todo_.lastAddedSection = view.lastAddedSection;
+        Todo::saveCache(LittleFS, todo_);
+      }
+      // Sem job ativo o refresh e novo; a tela de resultado do assistente permanece.
+      startTodoJob(Todo::TodoJob::Kind::Refresh);
+    }
     return;
   }
   const auto visual = !view.released ? ListeningFeedback::State::Listening :
