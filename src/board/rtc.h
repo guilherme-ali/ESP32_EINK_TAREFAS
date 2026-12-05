@@ -22,9 +22,6 @@ public:
   bool setDateTime(const RtcDateTime &dt);
   bool getDateTime(RtcDateTime &out);
 
-  // "YYYYMMDD-HHMMSS" para nomes de arquivo - buf deve ter >= 16 bytes.
-  static void formatForFilename(const RtcDateTime &dt, char *buf, size_t bufLen);
-
 private:
   uint8_t addr_ = 0x51;
   bool ok_ = false;

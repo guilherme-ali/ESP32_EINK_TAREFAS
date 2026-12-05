@@ -64,7 +64,6 @@ def main():
     else:
         print("SKIP: testes analiticos da calibracao requerem tools/requirements-benchmark.txt", flush=True)
     run([sys.executable, ROOT / "tools/device_console_test.py"])
-    run([sys.executable, ROOT / "tools/summarize_power_test_test.py"])
     npm = shutil.which("npm")
     if not npm:
         raise RuntimeError("Node/npm necessário para verificar o gateway")

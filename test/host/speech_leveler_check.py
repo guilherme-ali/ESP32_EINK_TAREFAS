@@ -16,7 +16,7 @@ def main():
     cxx = shutil.which(os.environ.get("CXX", "g++"))
     if not cxx:
         raise RuntimeError("Host C++ compiler not found")
-    base = Path(tempfile.gettempdir()) / "kilo"
+    base = Path(tempfile.gettempdir()) / "esp32_eink_test"
     assert base.is_dir()
     with tempfile.TemporaryDirectory(prefix="speech-leveler-", dir=base) as tmp:
         exe = Path(tmp) / ("speech_leveler.exe" if os.name == "nt" else "speech_leveler")

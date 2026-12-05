@@ -24,7 +24,7 @@ def main():
         subprocess.run(rendered, cwd=ROOT, check=True, timeout=120)
 
     # Keep executable cleanup outside Google Drive's sync/locking path.
-    build_root = Path(tempfile.gettempdir()) / "kilo" if os.name == "nt" else HOST / ".build"
+    build_root = Path(tempfile.gettempdir()) / "esp32_eink_test" if os.name == "nt" else HOST / ".build"
     build_root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="audio-codec-", dir=build_root) as temporary:
         build = Path(temporary)

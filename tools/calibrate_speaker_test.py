@@ -16,7 +16,7 @@ import numpy as np
 SPEC = importlib.util.spec_from_file_location("calibrate_speaker", Path(__file__).with_name("calibrate_speaker.py"))
 speaker = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(speaker)
-TEMP_ROOT = Path(tempfile.gettempdir()) / "kilo"
+TEMP_ROOT = Path(tempfile.gettempdir()) / "esp32_eink_test"
 RATE = 48000
 
 
