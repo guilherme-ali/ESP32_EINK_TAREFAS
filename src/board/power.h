@@ -34,6 +34,12 @@ public:
   void vbatOn();
   void vbatOff();
 
+  // Reinicio por software que preserva o latch da bateria: o GPIO17 volta a
+  // LOW no reset, entao os tres rails ficam retidos (gpio_hold) antes do
+  // esp_restart(); o setup() solta os holds depois de begin(). Todo reinicio
+  // de software do firmware passa por aqui.
+  [[noreturn]] static void restartHoldingRails();
+
 private:
   const uint8_t epdPin_;
   const uint8_t audioPin_;

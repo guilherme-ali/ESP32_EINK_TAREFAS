@@ -10,7 +10,7 @@
 namespace BootTrace {
 enum Stage : uint8_t {
   Entry, ButtonObserved, SettingsReady, AudioReady, FirstBlock,
-  FilesystemReady, IntentResolved, FirstCheckpoint, DisplayReady, UiReady, Count
+  IntentResolved, FirstCheckpoint, DisplayReady, UiReady, Count
 };
 inline std::atomic<uint32_t> *stamps() {
   static std::atomic<uint32_t> values[Count]{};

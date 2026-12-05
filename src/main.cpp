@@ -274,6 +274,8 @@ static void syncRtcFromNtp() {
 static void serviceNtpRtc() {
   if (!g_ntpPending || millis() - g_ntpPollAt < 1000) return;
   g_ntpPollAt = millis();
+  // So grava o RTC depois que o SNTP confirmou a sincronizacao.
+  if (sntp_get_sync_status() != SNTP_SYNC_STATUS_COMPLETED) return;
   struct tm timeinfo;
   if (!getLocalTime(&timeinfo, 1)) return;
 
@@ -539,10 +541,7 @@ static void onNetWatchdog(void *) {
   // O hold dos pads RTC sobrevive ao reset por software: o latch da bateria
   // (GPIO17) segue em HIGH e o setup() solta os holds depois de power.begin(),
   // como no wake do deep sleep.
-  gpio_hold_en((gpio_num_t)PIN_EPD_PWR);
-  gpio_hold_en((gpio_num_t)PIN_AUDIO_PWR);
-  gpio_hold_en((gpio_num_t)PIN_VBAT_PWR);
-  esp_restart();
+  BoardPower::restartHoldingRails();
 }
 
 static void armNetWatchdog() {
@@ -709,8 +708,12 @@ void setup() {
   if (!rtc.begin(PIN_I2C_SDA, PIN_I2C_SCL))
     Serial.println("!! AVISO: RTC PCF85063 nao respondeu no I2C.");
   setSystemClockFromRtc();
-  // Cache da lista de tarefas; sem formatacao automatica (como antes).
-  if (!LittleFS.begin(false)) Serial.println("[Storage] LittleFS indisponivel; lista so em memoria.");
+  // Cache da lista de tarefas: descartavel, entao formata quando o mount falha
+  // (placa nova, flash apagada ou sistema de arquivos corrompido).
+  if (!LittleFS.begin(false)) {
+    Serial.println("[Storage] Mount do LittleFS falhou; formatando a particao de cache.");
+    if (!LittleFS.begin(true)) Serial.println("[Storage] LittleFS indisponivel; lista so em memoria.");
+  }
   g_connectLock = xSemaphoreCreateMutex();
   app.setTodoConnect(onTodoConnectRequested);
   if (timerFetchPending) app.refreshTodoOnBegin(); // busca vencida que o toque interrompeu

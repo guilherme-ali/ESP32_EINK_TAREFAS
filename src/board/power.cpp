@@ -1,5 +1,7 @@
 #include "power.h"
 #include <driver/gpio.h>
+#include <esp_system.h>
+#include "config/pins.h"
 
 BoardPower::BoardPower(uint8_t epdPin, uint8_t audioPin, uint8_t vbatPin)
     : epdPin_(epdPin), audioPin_(audioPin), vbatPin_(vbatPin) {}
@@ -24,3 +26,10 @@ void BoardPower::audioOn()  { digitalWrite(audioPin_, LOW); }
 void BoardPower::audioOff() { digitalWrite(audioPin_, HIGH); }
 void BoardPower::vbatOn()   { digitalWrite(vbatPin_, HIGH); }
 void BoardPower::vbatOff()  { digitalWrite(vbatPin_, LOW); }
+
+void BoardPower::restartHoldingRails() {
+  gpio_hold_en(static_cast<gpio_num_t>(PIN_EPD_PWR));
+  gpio_hold_en(static_cast<gpio_num_t>(PIN_AUDIO_PWR));
+  gpio_hold_en(static_cast<gpio_num_t>(PIN_VBAT_PWR));
+  esp_restart();
+}

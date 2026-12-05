@@ -1,5 +1,6 @@
 #include "wifi_mgr.h"
 #include <Preferences.h>
+#include "board/power.h"
 
 namespace {
 String htmlValue(const char *text) {
@@ -342,7 +343,7 @@ void WifiManager::handleSave() {
   server_.send(200, "text/html",
                "<html><body><h3>Salvo. Reiniciando...</h3></body></html>");
   delay(1000);
-  ESP.restart();
+  BoardPower::restartHoldingRails();
 }
 
 void WifiManager::loop() {
