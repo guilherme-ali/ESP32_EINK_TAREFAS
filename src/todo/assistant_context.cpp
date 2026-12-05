@@ -36,7 +36,10 @@ std::string openLine(const Cache &cache, size_t budget) {
     }
     if (!any) line += "(nenhuma)";
   }
-  if (truncated) line += kSuffix;
+  if (truncated) {
+    if (line.size() && line[line.size() - 1] == ' ') line.resize(line.size() - 1);
+    line += kSuffix;
+  }
   return line;
 }
 

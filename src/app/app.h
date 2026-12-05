@@ -142,6 +142,7 @@ private:
   bool todoJobAbandoned_ = false;
   bool refreshOnBegin_ = false;
   Todo::EditController edit_;
+  bool refreshPending_ = false; // alteracao do assistente chegou com um job ativo: refaz o refresh ao retirar
   bool editJobPending_ = false; // o TodoJob em andamento veio do modo de edicao
   uint32_t assistantLastDrawMs_ = 0;
   AssistantJob::State assistantLastState_ = AssistantJob::State::Idle;

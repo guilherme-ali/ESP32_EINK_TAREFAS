@@ -33,6 +33,9 @@ public:
     bool todoChanged = false;
     char lastAddedText[256] = {};
     char lastAddedSection[16] = {};
+    // Ultimo todo_move ok (item e secao de destino); o App so aplica se item == ultima adicionada.
+    char movedText[256] = {};
+    char movedSection[16] = {};
     Telemetry telemetry;
   };
   AssistantJob() = default;
@@ -57,7 +60,8 @@ private:
   void reap();
   void status(State, const char *detail, const char *error = nullptr);
   void appendText(const char *text);
-  void noteTodo(const char *lastText, const char *lastSection);
+  void noteTodo(const char *lastText, const char *lastSection, const char *movedText = nullptr,
+                const char *movedSection = nullptr);
   static void audioTask(void *);
   static void networkTask(void *);
   static void gatewayTask(void *);

@@ -29,6 +29,10 @@ void copyText(char *to, size_t cap, const char *from) {
   while (n && (static_cast<unsigned char>(from[n]) & 0xc0) == 0x80) --n;
   memcpy(to, from, n); to[n] = 0;
 }
+// Mesmos nomes de Todo::sectionIndex (o modulo assistant nao depende de todo/).
+bool validSection(const char *s) {
+  return s && (!strcmp(s, "Casa") || !strcmp(s, "Trabalho") || !strcmp(s, "Mestrado"));
+}
 bool bounded(const char *s, size_t capacity) { return memchr(s, 0, capacity) != nullptr; }
 } // namespace
 
@@ -111,7 +115,7 @@ struct AssistantJob::Impl {
     if (n != "todo_add" && n != "todo_done" && n != "todo_move" && n != "shopping_add") return;
     Assistant::Json envelope = Assistant::parseJson(call.result.data(), call.result.size(), Assistant::kGatewayLimit);
     if (!envelope || !Assistant::trueField(envelope.get(), "ok")) return;
-    const char *lastText = nullptr, *lastSection = nullptr;
+    const char *lastText = nullptr, *lastSection = nullptr, *movedText = nullptr, *movedSection = nullptr;
     Assistant::Json args(nullptr, cJSON_Delete);
     if (n == "todo_add") {
       const cJSON *added = Assistant::field(Assistant::field(envelope.get(), "result"), "added");
@@ -119,11 +123,15 @@ struct AssistantJob::Impl {
       const cJSON *last = count ? cJSON_GetArrayItem(added, count - 1) : nullptr;
       args = Assistant::parseJson(call.args.data(), call.args.size(), Assistant::kGatewayLimit);
       const char *section = Assistant::stringField(args.get(), "section");
-      if (cJSON_IsString(last) && last->valuestring && *last->valuestring && *section) {
+      if (cJSON_IsString(last) && last->valuestring && *last->valuestring && validSection(section)) {
         lastText = last->valuestring; lastSection = section;
       }
+    } else if (n == "todo_move") {
+      const cJSON *moved = Assistant::field(Assistant::field(envelope.get(), "result"), "moved");
+      const char *item = Assistant::stringField(moved, "item"), *to = Assistant::stringField(moved, "to");
+      if (*item && validSection(to)) { movedText = item; movedSection = to; }
     }
-    owner->noteTodo(lastText, lastSection);
+    owner->noteTodo(lastText, lastSection, movedText, movedSection);
   }
   ~Impl() {
     if (!key.empty()) std::fill(key.begin(), key.end(), '\0');
@@ -276,12 +284,17 @@ void AssistantJob::status(State state, const char *detail, const char *error) {
   portEXIT_CRITICAL(&mux_);
 }
 // lastText/lastSection nulos: so marca a lista como alterada.
-void AssistantJob::noteTodo(const char *lastText, const char *lastSection) {
+void AssistantJob::noteTodo(const char *lastText, const char *lastSection, const char *movedText,
+                            const char *movedSection) {
   portENTER_CRITICAL(&mux_);
   view_.todoChanged = true;
   if (lastText && lastSection) {
     copyText(view_.lastAddedText, sizeof(view_.lastAddedText), lastText);
     copyText(view_.lastAddedSection, sizeof(view_.lastAddedSection), lastSection);
+  }
+  if (movedText && movedSection) {
+    copyText(view_.movedText, sizeof(view_.movedText), movedText);
+    copyText(view_.movedSection, sizeof(view_.movedSection), movedSection);
   }
   portEXIT_CRITICAL(&mux_);
 }

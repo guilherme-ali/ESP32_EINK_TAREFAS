@@ -156,16 +156,22 @@ static void toolsAndCancellation() {
 static void todoToolChangesList() {
   ++cases;
   const std::string envelope = "{\"version\":1,\"id\":\"@ID@\",\"ok\":true,\"result\":";
-  struct Case { const char *name, *args, *body; bool changed; const char *text, *section; };
+  struct Case { const char *name, *args, *body; bool changed; const char *text, *section, *movedText, *movedSection; };
   const Case cases_[] = {
     {"todo_add", "{\"section\":\"Casa\",\"items\":[\"Comprar pão\"]}",
-     "{\"added\":[\"Comprar pão\"],\"alreadyOpen\":[],\"commit\":\"c1\",\"reconciled\":false}", true, "Comprar pão", "Casa"},
+     "{\"added\":[\"Comprar pão\"],\"alreadyOpen\":[],\"commit\":\"c1\",\"reconciled\":false}", true, "Comprar pão", "Casa", "", ""},
     {"todo_add", "{\"section\":\"Trabalho\",\"items\":[\"Revisar relatório\",\"Trocar lâmpada\"]}",
-     "{\"added\":[\"Revisar relatório\",\"Trocar lâmpada\"],\"alreadyOpen\":[]}", true, "Trocar lâmpada", "Trabalho"},
+     "{\"added\":[\"Revisar relatório\",\"Trocar lâmpada\"],\"alreadyOpen\":[]}", true, "Trocar lâmpada", "Trabalho", "", ""},
     {"todo_add", "{\"section\":\"Casa\",\"items\":[\"Comprar pão\"]}",
-     "{\"added\":[],\"alreadyOpen\":[\"Comprar pão\"]}", true, "", ""},
-    {"todo_done", "{\"items\":[\"Comprar pão\"]}", "{\"done\":[\"Comprar pão\"],\"notFound\":[],\"ambiguous\":[]}", true, "", ""},
-    {"todo_list", "{}", "{\"date\":\"2026-12-04\",\"sections\":[]}", false, "", ""},
+     "{\"added\":[],\"alreadyOpen\":[\"Comprar pão\"]}", true, "", "", "", ""},
+    {"todo_done", "{\"items\":[\"Comprar pão\"]}", "{\"done\":[\"Comprar pão\"],\"notFound\":[],\"ambiguous\":[]}", true, "", "", "", ""},
+    {"todo_add", "{\"section\":\"casa\",\"items\":[\"Comprar pão\"]}",
+     "{\"added\":[\"Comprar pão\"],\"alreadyOpen\":[]}", true, "", "", "", ""},
+    {"todo_move", "{\"item\":\"Comprar pão\",\"section\":\"Trabalho\"}",
+     "{\"moved\":{\"item\":\"Comprar pão\",\"from\":\"Casa\",\"to\":\"Trabalho\"},\"notFound\":[],\"ambiguous\":[],\"alreadyThere\":[]}", true, "", "", "Comprar pão", "Trabalho"},
+    {"todo_move", "{\"item\":\"Comprar pão\",\"section\":\"x\"}",
+     "{\"moved\":{\"item\":\"Comprar pão\",\"from\":\"Casa\",\"to\":\"x\"}}", true, "", "", "", ""},
+    {"todo_list", "{}", "{\"date\":\"2026-12-04\",\"sections\":[]}", false, "", "", "", ""},
   };
   for (const auto &c : cases_) {
     for (int okMode = 0; okMode < 2; ++okMode) {
@@ -180,6 +186,8 @@ static void todoToolChangesList() {
       CHECK(snap.todoChanged == (okMode && c.changed));
       CHECK(std::string(snap.lastAddedText) == (okMode ? c.text : ""));
       CHECK(std::string(snap.lastAddedSection) == (okMode ? c.section : ""));
+      CHECK(std::string(snap.movedText) == (okMode ? c.movedText : ""));
+      CHECK(std::string(snap.movedSection) == (okMode ? c.movedSection : ""));
       ack(job);
     }
   }

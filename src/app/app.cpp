@@ -246,16 +246,27 @@ void App::serviceTodoJob() {
   const bool keepCache = fromEdit && outcome != Todo::EditOutcome::Saved;
   bool saved = false;
   if (!keepCache) {
+    // O resultado do job pode preceder a ultima tarefa adicionada pelo assistente: nunca a apaga.
+    updated.lastAddedText = todo_.lastAddedText;
+    updated.lastAddedSection = todo_.lastAddedSection;
     todo_ = std::move(updated);
     saved = Todo::saveCache(LittleFS, todo_);
   }
   wifiMgr_.disconnect();
   Serial.printf("[Todo] job=%d status=%d itens=%u cache=%d\n", static_cast<int>(outcome),
                 static_cast<int>(todo_.status), static_cast<unsigned>(todo_.list.entries.size()), saved);
+  // Uma unica repeticao: a flag cai antes; so volta se outro job (ex.: da edicao) ja ocupar a vaga.
+  const bool again = refreshPending_;
+  refreshPending_ = false;
   if (fromEdit) {
     edit_.finish(outcome, millis());
-    if (screen_ == Screen::Edit) { afterEditStep(); return; }
+    if (screen_ == Screen::Edit) {
+      afterEditStep();
+      if (again && !startTodoJob(Todo::TodoJob::Kind::Refresh)) refreshPending_ = true;
+      return;
+    }
   }
+  if (again && !startTodoJob(Todo::TodoJob::Kind::Refresh)) refreshPending_ = true;
   // Sem markActivity: um timeout vencido durante o job dorme logo depois deste redesenho.
   if (screen_ == Screen::Home && !feedbackRestorePending_) goHome();
 }
@@ -490,7 +501,11 @@ void App::serviceAssistant() {
         Todo::saveCache(LittleFS, todo_);
       }
       // Sem job ativo o refresh e novo; a tela de resultado do assistente permanece.
-      startTodoJob(Todo::TodoJob::Kind::Refresh);
+      if (view.movedText[0] && view.movedSection[0] && todo_.lastAddedText == view.movedText) {
+        todo_.lastAddedSection = view.movedSection;
+        Todo::saveCache(LittleFS, todo_);
+      }
+      if (!startTodoJob(Todo::TodoJob::Kind::Refresh)) refreshPending_ = true;
     }
     return;
   }

@@ -89,7 +89,18 @@ static void testTruncatedKeepsLastAdded() {
   CHECK(has(s, std::string(" (lista truncada)") + tail));
 }
 
+static void testSingleHugeItem() {
+  Cache c;
+  c.status = FetchStatus::Ok;
+  c.list.entries.push_back(entry(std::string(5000, 'x').c_str(), 0));
+  const std::string s = assistantContext(c);
+  CHECK(s.size() <= kAssistantContextMax);
+  CHECK(has(s, "Abertas — (lista truncada)"));
+  CHECK(!has(s, "  "));
+}
+
 int main() {
+  testSingleHugeItem();
   testWithList();
   testNoLastAddedAndMultiple();
   testNever();
