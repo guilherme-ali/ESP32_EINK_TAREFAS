@@ -271,8 +271,14 @@ Para depurar com cabo, com o perfil `esp32-s3-devkitc-1` e o aparelho acordado:
 python tools/device_console.py "stayawake 1" --timeout 3
 python tools/device_console.py status --timeout 3
 python tools/device_console.py boot-metrics --timeout 10
+python tools/device_console.py refresh --timeout 3     # busca a lista agora
+python tools/device_console.py portal --timeout 3      # abre o Portal (config) sem os botões
 python tools/device_console.py "stayawake 0" --timeout 3
 ```
+
+`portal` abre o mesmo portal do menu Wi-Fi e prende o aparelho nele até salvar
+(reinicia) ou BOOT longo; nesse tempo a serial não responde. A linha `Portal AP`
+pode não chegar ao console: confirme pela rede `Tarefas-XXXX` no ar.
 
 O console exige `pyserial` e `--port` quando a porta não é `COM7`. Acorde o
 aparelho antes de cada sessão.

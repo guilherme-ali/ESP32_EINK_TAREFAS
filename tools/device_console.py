@@ -13,7 +13,7 @@ import serial
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", default="status",
-                        choices=["listen", "status", "battery", "boot-metrics", "sleep", "feedback-start", "feedback-cold", "feedback-stop", "wifi", "stayawake 0", "stayawake 1",
+                        choices=["listen", "status", "battery", "boot-metrics", "sleep", "feedback-start", "feedback-cold", "feedback-stop", "wifi", "portal", "refresh", "stayawake 0", "stayawake 1",
                                  "assistant-start", "assistant-release", "assistant-cancel",
                                   "assistant-ptt", "assistant-models", "assistant-enable"])
     parser.add_argument("--port", default="COM7")

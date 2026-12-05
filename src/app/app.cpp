@@ -994,7 +994,15 @@ void App::diagnosticCommand(const String &command) {
   } else if (command == "wifi") {
     ensureOnline();
     if (screen_ == Screen::Home) goHome(); // a tela "conectando" nao fica por cima da Home
+  } else if (command == "portal") {
+    // Mesmo portal do menu Wi-Fi; bloqueia ate salvar (reinicia) ou BOOT longo,
+    // entao o [DiagDone] so sai ao fechar: o aviso abaixo e o ack imediato.
+    Serial.println("[Diag] portal aberto pela serial");
+    if (onPortalRequested_) onPortalRequested_();
+    goHome();
+  } else if (command == "refresh") {
+    Serial.printf("[Todo] refresh pela serial iniciado=%d\n", startTodoJob(Todo::TodoJob::Kind::Refresh));
   } else {
-    Serial.println("[Diag] comandos: status | battery | stayawake 1/0 | wifi");
+    Serial.println("[Diag] comandos: status | battery | stayawake 1/0 | wifi | portal | refresh");
   }
 }
