@@ -143,7 +143,8 @@ fora da faixa são recusados no portal.
 
 O portal é aberto (sem senha) e só deve ficar ligado durante a configuração.
 A chave Gemini e o token ficam na memória NVS do aparelho; não os coloque no
-repositório.
+repositório. A chave Gemini é guardada no campo NVS histórico `sttApiKey`; o nome
+foi mantido para que aparelhos já configurados não percam a chave.
 
 ## Bateria e limites de energia
 
@@ -160,8 +161,8 @@ poupar energia:
   assistente e usar o menu Wi-Fi ou o portal. Depois de cada uso ele desliga.
 - **Timer de atualização:** acorda a cada `refreshMinutes` (30) somente dentro da
   janela ativa, de `activeStartHour` (7) até `activeEndHour` (23, exclusivo).
-  Perto do fim da janela o próximo wake é no início do dia seguinte; fora dela o
-  aparelho só acorda por botão. Com o RTC inválido, o intervalo é o de atualização.
+  Perto do fim da janela o próximo wake é no início do dia seguinte; fora dela há um único
+  wake por timer, no início da janela, e os botões acordam a qualquer hora. Com o RTC inválido, o intervalo é o de atualização.
 - **Busca por rede com menos frequência:** o wake por timer só liga o Wi-Fi quando
   a última busca tem `fetchMinutes` (120) ou mais, ou quando o relógio é inválido
   (a conexão acerta a hora pelo NTP). Nos outros wakes, só redesenha com o cache.
@@ -203,11 +204,17 @@ pio device monitor -e esp32-s3-devkitc-1   # serial; só no perfil de depuraçã
 - **Grave o perfil `battery` antes de usar o aparelho sem cabo.** O USB CDC nativo do
   ESP32-S3 trava o chip quando o VBUS some (ver `platformio.ini`), então o perfil
   de bateria não o inicializa e **não tem console USB**.
-- `platformio.ini` fixa `upload_port` e `monitor_port` em `COM7`; troque pela porta
-  do seu aparelho.
+- `platformio.ini` fixa `upload_port` e `monitor_port` em `COM7` e `build_dir` em
+  `C:/pio-builds/ESP32_EINK`: em outra máquina ou sistema, ajuste os dois (porta e
+  diretório de build).
 - O diretório de build é `C:/pio-builds/ESP32_EINK` (`build_dir`), fora do projeto,
   para evitar falhas do linker MinGW com caminhos acentuados no Windows. A
   ferramenta `tools/power_test.ps1` exige esse caminho.
+
+- Um `pio run -e battery -t upload` comum grava só o bootloader, a tabela de
+  partições, o `boot_app0` e a aplicação: a configuração salva em NVS (Wi-Fi,
+  gateway, chave) e o LittleFS (cache) são preservados. Mudar o `partitions.csv` ou
+  apagar a flash (erase) os apaga.
 
 ### Atualizar só a aplicação
 
@@ -269,6 +276,8 @@ aparelho antes de cada sessão.
 ## Estrutura do projeto
 
 ```
+.gitignore, .vscode/, .kilo/   configuração de editor e de ferramentas do autor
+CLAUDE.md           instruções de trabalho do repositório
 src/
   main.cpp          boot, wake por botão e por timer, entrada em deep sleep
   app/              máquina de estados: tela de tarefas, menus, edição, assistente
@@ -280,11 +289,14 @@ src/
   audio/            codec ES8311, captura e reprodução do assistente
   net/              Wi-Fi, portal de configuração, configurações (NVS), HTTP
   config/pins.h     pinagem da placa
-lib/es8311/         driver do codec
+include/, lib/      README padrão do PlatformIO; lib/es8311/ é o driver do codec
 gateway/            gateway Google Apps Script (ferramentas de tarefa, vault, agenda)
-docs/               contrato de tarefas, assistente, validação de energia, design e planos
+docs/               contrato de tarefas, assistente, validação de energia
+docs/superpowers/   design e planos desta reescrita
 test/host/          testes em C++ e Python no PC, sem PlatformIO
-tools/              scripts de verificação, console serial, gravação app-only, fontes
+test/README         README padrão do PlatformIO
+tools/              scripts de verificação, console serial, gravação app-only
+tools/fonts/        fontes Open Sans usadas por font2header.py
 platformio.ini      perfis esp32-s3-devkitc-1 e battery
 partitions.csv      3 MiB de app e LittleFS
 ```

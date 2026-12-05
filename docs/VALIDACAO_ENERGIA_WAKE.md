@@ -23,7 +23,7 @@ Fonte: `src/main.cpp`, `src/todo/refresh_policy.*` e `src/net/settings.*`.
 |---|---|
 | Fontes de wake | Botões (EXT1, nível baixo, BOOT e PWR) e um timer, armados em todo sono |
 | Intervalo do timer | `refreshMinutes` (padrão 30; 10 a 240), calculado ao dormir |
-| Janela ativa | `activeStartHour` (7) a `activeEndHour` (23, exclusivo; 1 a 24). Se agora ou o próximo wake cair fora dela, o timer aponta para o início da janela. Botões acordam a qualquer hora |
+| Janela ativa | `activeStartHour` (7) a `activeEndHour` (23, exclusivo; 1 a 24). Se agora ou o próximo wake cair fora dela, o timer aponta para o início da janela (fora dela há um único wake por timer, no `start:00`). Botões acordam a qualquer hora |
 | Relógio inválido | O timer usa o intervalo de atualização, sem janela, e o wake busca a lista para acertar a hora pelo NTP |
 | Busca de rede | No wake por timer só se a última busca tem `fetchMinutes` (padrão 120; até 1440) ou mais, ou se o relógio é inválido |
 | Bateria baixa | Abaixo de **10%** o wake por timer não liga o Wi-Fi (leitura feita antes do rádio, sem a queda do TX); redesenha com o cache |
@@ -80,7 +80,7 @@ isolada ou a referência de 4,086 V da curva da bateria como corrente.
 7. **Sessão do assistente e atualização por BOOT:** energia de uma sessão e de uma
    busca manual.
 8. **Janela ativa:** confirme que o último wake do dia aponta para o início da janela
-   seguinte, e que fora dela só o botão acorda.
+   seguinte: fora da janela deve ocorrer exatamente um wake por timer, no início da janela, e nenhum outro; os botões acordam a qualquer hora.
 9. **Repetição:** pelo menos 30 ciclos por caminho principal (timer sem busca, timer
    com busca, BOOT, PWR), registrando cada tentativa, falha e invalidez, com mediana,
    p95 e máximo, sem excluir falhas em silêncio.

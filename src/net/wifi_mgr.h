@@ -20,7 +20,7 @@ public:
   void disconnect(); // desliga o radio (WIFI_OFF)
 
   // Sobe um Access Point proprio ("Tarefas-XXXX") com portal web em
-  // 192.168.4.1 para configurar Wi-Fi/STT/Drive sem o teclado na tela.
+  // 192.168.4.1 para configurar Wi-Fi, chave Gemini, assistente/gateway e intervalos de atualizacao sem o teclado na tela.
   // Quem chama e responsavel pelo loop() e por decidir quando sair
   // (ver onPortalRequested() em main.cpp).
   void startApPortal(SettingsStore &settings);
