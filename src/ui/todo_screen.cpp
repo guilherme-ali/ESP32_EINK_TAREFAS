@@ -60,6 +60,8 @@ TodoView buildTodoView(const ScreenInputs &in) {
     view.statusText = "conflito";
   } else if (status == Todo::FetchStatus::Offline) {
     view.statusText = "offline";
+  } else if (in.staleLowBattery) {
+    view.statusText = "bat. baixa";
   } else if (in.timeValid) {
     snprintf(buf, sizeof(buf), "atualiz. %02d:%02d", (int)in.now.hour, (int)in.now.minute);
     view.statusText = buf;

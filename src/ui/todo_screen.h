@@ -32,6 +32,7 @@ struct ScreenInputs {
   bool timeValid;
   bool configured;
   int batteryPercent; // < 0 = desconhecida
+  bool staleLowBattery; // busca vencida pulada por bateria baixa: so em memoria, mostra "bat. baixa"
   bool showClimate;
   bool hasClimate;
   float tempC;

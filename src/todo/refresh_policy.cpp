@@ -46,6 +46,12 @@ bool timerWakeShouldFetch(const RefreshConfig &cfg, int64_t nowEpoch, const Cach
   return !timeValid || shouldFetch(cfg, nowEpoch, cache);
 }
 
+bool staleBecauseLowBattery(const RefreshConfig &cfg, int64_t nowEpoch, const Cache &cache, bool timeValid,
+                            bool configured, int batteryPercent) {
+  if (!configured || batteryPercent < 0 || batteryPercent >= kMinFetchBatteryPercent) return false;
+  return !timeValid || shouldFetch(cfg, nowEpoch, cache);
+}
+
 uint8_t partialsSinceFull(uint8_t storedPartials, uint32_t awakePartials, bool awakeFull) {
   const uint32_t total = (awakeFull ? 0u : storedPartials) + (awakePartials > 255u ? 255u : awakePartials);
   return static_cast<uint8_t>(total > 255u ? 255u : total);

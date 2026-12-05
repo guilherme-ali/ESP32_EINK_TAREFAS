@@ -33,6 +33,12 @@ constexpr int kMinFetchBatteryPercent = 10;
 bool timerWakeShouldFetch(const RefreshConfig &cfg, int64_t nowEpoch, const Cache &cache, bool timeValid,
                           bool configured, int batteryPercent);
 
+// A busca esta devida (mesmo criterio do wake por timer, sem o corte de bateria) mas a bateria
+// abaixo de kMinFetchBatteryPercent a impede: a lista mostrada e velha. A tela avisa com
+// "bat. baixa"; o estado vive so em memoria, nunca no cache. Bateria < 0 = desconhecida.
+bool staleBecauseLowBattery(const RefreshConfig &cfg, int64_t nowEpoch, const Cache &cache, bool timeValid,
+                            bool configured, int batteryPercent);
+
 // Parciais desde o ultimo refresh completo (satura em 255): os guardados na moldura mais
 // os da sessao acordada ainda nao guardados; so os da sessao se ela ja fez um completo.
 uint8_t partialsSinceFull(uint8_t storedPartials, uint32_t awakePartials, bool awakeFull);

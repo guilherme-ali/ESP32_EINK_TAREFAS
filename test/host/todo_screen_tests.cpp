@@ -47,6 +47,7 @@ ScreenInputs inputs(const Todo::Cache *cache) {
   in.timeValid = true;
   in.configured = true;
   in.batteryPercent = 82;
+  in.staleLowBattery = false;
   in.showClimate = false;
   in.hasClimate = false;
   in.tempC = 0;
@@ -116,7 +117,17 @@ void status() {
   CHECK(buildTodoView(in).statusText == "offline");
   c.status = Todo::FetchStatus::Ok;
   CHECK(buildTodoView(in).statusText == "atualiz. 14:05");
+  // Lista velha com bateria baixa: so em memoria; conflito e offline tem prioridade.
+  in.staleLowBattery = true;
+  CHECK(buildTodoView(in).statusText == "bat. baixa");
+  c.status = Todo::FetchStatus::Offline;
+  CHECK(buildTodoView(in).statusText == "offline");
+  c.status = Todo::FetchStatus::Conflict;
+  CHECK(buildTodoView(in).statusText == "conflito");
+  c.status = Todo::FetchStatus::Ok;
   in.timeValid = false;
+  CHECK(buildTodoView(in).statusText == "bat. baixa");
+  in.staleLowBattery = false;
   TodoView v = buildTodoView(in);
   CHECK(v.statusText == "--:--" && v.dateText.empty());
   in = inputs(nullptr);
@@ -158,7 +169,7 @@ void headerFits() {
     int w = Canvas::textWidth(s.c_str(), FONT_EMPHASIS);
     if (w > worstDate) { worstDate = w; worstDateText = s; }
   }
-  for (const char *s : {"conflito", "offline"}) {
+  for (const char *s : {"conflito", "offline", "bat. baixa"}) {
     int w = Canvas::textWidth(s, FONT_BODY);
     if (w > worstStatus) { worstStatus = w; worstStatusText = s; }
   }

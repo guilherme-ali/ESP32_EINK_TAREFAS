@@ -1,6 +1,7 @@
 #include "app.h"
 #include "../ui/screens.h"
 #include "../todo/assistant_context.h"
+#include "../todo/refresh_policy.h"
 #include "../ui/todo_screen.h"
 #include <vector>
 #include "../board/battery.h"
@@ -187,6 +188,13 @@ void App::paintTodo(Canvas &canvas, const Todo::Cache &cache, const Settings &cf
   in.timeValid = rtc.getDateTime(in.now) && in.now.year >= 2024;
   in.configured = todoConfigured(cfg);
   in.batteryPercent = Battery::readPercent();
+  Todo::RefreshConfig rc;
+  rc.refreshMinutes = cfg.refreshMinutes;
+  rc.fetchMinutes = cfg.fetchMinutes;
+  rc.activeStartHour = cfg.activeStartHour;
+  rc.activeEndHour = cfg.activeEndHour;
+  in.staleLowBattery = Todo::staleBecauseLowBattery(rc, static_cast<int64_t>(time(nullptr)), cache,
+                                                    in.timeValid, in.configured, in.batteryPercent);
   in.showClimate = cfg.showTempHumidity;
   in.tempC = in.humidity = 0;
   in.hasClimate = cfg.showTempHumidity && shtc3.read(in.tempC, in.humidity);

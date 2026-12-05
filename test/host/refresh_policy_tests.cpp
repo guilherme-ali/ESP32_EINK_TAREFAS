@@ -76,6 +76,24 @@ static void testTimerFetch() {
   CHECK(timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, true, 10));
 }
 
+static void testStaleLowBattery() {
+  const RefreshConfig cfg = {30, 120, 7, 23};
+  Cache fresh;
+  fresh.status = FetchStatus::Ok;
+  fresh.fetchedAt = 1000000;
+  const int64_t due = 1000000 + 120 * 60;
+  CHECK(staleBecauseLowBattery(cfg, due, fresh, true, true, 9));          // vencida e bateria < 10
+  CHECK(staleBecauseLowBattery(cfg, due, fresh, true, true, 0));
+  CHECK(!staleBecauseLowBattery(cfg, due, fresh, true, true, 10));        // bateria no limite: busca normal
+  CHECK(!staleBecauseLowBattery(cfg, 1000000 + 60, fresh, true, true, 9)); // busca em dia
+  CHECK(staleBecauseLowBattery(cfg, 1000000, Cache(), true, true, 9));    // nunca buscou
+  CHECK(staleBecauseLowBattery(cfg, 1000000 + 60, fresh, false, true, 9)); // relogio invalido: busca devida
+  CHECK(!staleBecauseLowBattery(cfg, due, fresh, true, false, 9));        // sem Wi-Fi/gateway
+  CHECK(!staleBecauseLowBattery(cfg, due, fresh, true, true, -1));        // bateria desconhecida
+  // Coerente com o wake: bateria baixa e busca devida e o caso em que ele pula a rede.
+  CHECK(!timerWakeShouldFetch(cfg, due, fresh, true, true, 9));
+}
+
 static void testPartialsSinceFull() {
   CHECK(partialsSinceFull(3, 0, false) == 3);
   CHECK(partialsSinceFull(3, 4, false) == 7);     // moldura + sessao acordada
@@ -159,6 +177,7 @@ int main() {
   testFetch();
   testFull();
   testTimerFetch();
+  testStaleLowBattery();
   testPartialsSinceFull();
   testRest();
   if (failures) { std::printf("%d falha(s)\n", failures); return 1; }
