@@ -1,6 +1,7 @@
 #include "app.h"
 #include "../ui/screens.h"
 #include "../ui/todo_screen.h"
+#include <vector>
 #include "../board/battery.h"
 #include "../board/boot_trace.h"
 #include "../audio/tone_test.h"
@@ -238,13 +239,104 @@ void App::serviceTodoJob() {
   if (!todoJob_.take(outcome, updated)) return;
   todoJobRunning_ = false;
   todoJobAbandoned_ = false;
-  todo_ = std::move(updated);
-  const bool saved = Todo::saveCache(LittleFS, todo_);
+  const bool fromEdit = editJobPending_;
+  editJobPending_ = false;
+  // Edicao que nao gravou (NotFound/Conflict/Failed): o cache segue exatamente como estava.
+  const bool keepCache = fromEdit && outcome != Todo::EditOutcome::Saved;
+  bool saved = false;
+  if (!keepCache) {
+    todo_ = std::move(updated);
+    saved = Todo::saveCache(LittleFS, todo_);
+  }
   wifiMgr_.disconnect();
   Serial.printf("[Todo] job=%d status=%d itens=%u cache=%d\n", static_cast<int>(outcome),
                 static_cast<int>(todo_.status), static_cast<unsigned>(todo_.list.entries.size()), saved);
+  if (fromEdit) {
+    edit_.finish(outcome, millis());
+    if (screen_ == Screen::Edit) { afterEditStep(); return; }
+  }
   // Sem markActivity: um timeout vencido durante o job dorme logo depois deste redesenho.
   if (screen_ == Screen::Home && !feedbackRestorePending_) goHome();
+}
+
+// ---------------------------------------------------------------------
+// Modo de edicao
+// ---------------------------------------------------------------------
+
+void App::goEdit() {
+  ensureUi();
+  edit_.begin(todo_.list);
+  if (edit_.screen() == Todo::EditScreen::Exit) return; // sem tarefas abertas
+  screen_ = Screen::Edit;
+  drawEdit();
+}
+
+void App::drawEdit() {
+  using Todo::EditScreen;
+  constexpr int kTitleW = 180;
+  constexpr int kLabelW = 150; // largura util da pilula do Menu
+  const char *kTitle = "Editar tarefas";
+  switch (edit_.screen()) {
+    case EditScreen::List: {
+      std::vector<std::string> labels;
+      labels.reserve(edit_.count());
+      // O texto completo fica no controlador; so o desenho e ajustado a largura.
+      for (size_t i = 0; i < todo_.list.entries.size(); i++)
+        if (!todo_.list.entries[i].done) labels.push_back(fitText(todo_.list.entries[i].text.c_str(), FONT_BODY, kLabelW));
+      std::vector<MenuItem> items(labels.size());
+      for (size_t i = 0; i < labels.size(); i++) setItem(items[i], labels[i].c_str());
+      menu_.draw(kTitle, items.data(), static_cast<int>(items.size()), edit_.selected(),
+                 "PWR próxima · BOOT escolher");
+      break;
+    }
+    case EditScreen::Actions: {
+      std::vector<std::string> labels;
+      for (size_t i = 0; i < edit_.actions().size(); i++) {
+        const Todo::EditAction &a = edit_.actions()[i];
+        std::string label = a.kind == Todo::EditAction::Kind::Done ? "Concluir"
+                            : a.kind == Todo::EditAction::Kind::Back ? "Voltar"
+                                                                      : std::string("Mover para ") + Todo::sectionName(a.section);
+        labels.push_back(fitText(label.c_str(), FONT_BODY, kLabelW));
+      }
+      std::vector<MenuItem> items(labels.size());
+      for (size_t i = 0; i < labels.size(); i++) setItem(items[i], labels[i].c_str());
+      const std::string title = fitText(edit_.selectedText().c_str(), FONT_EMPHASIS, kTitleW);
+      const std::string hint = std::string("em ") + Todo::sectionName(edit_.selectedSection());
+      menu_.draw(title.c_str(), items.data(), static_cast<int>(items.size()), edit_.actionSelected(), hint.c_str());
+      break;
+    }
+    case EditScreen::Saving: Screens::drawText(canvas_, epd_, kTitle, "Salvando..."); break;
+    case EditScreen::Message: Screens::drawText(canvas_, epd_, kTitle, edit_.message()); break;
+    case EditScreen::Exit: break;
+  }
+}
+
+// Reage ao novo estado do controlador: sai para a Home, dispara o job ou redesenha.
+void App::afterEditStep() {
+  using Todo::EditScreen;
+  if (edit_.screen() == EditScreen::Exit) { goHome(); return; }
+  if (edit_.screen() == EditScreen::Saving && !editJobPending_) {
+    Todo::EditAction::Kind kind = Todo::EditAction::Kind::Back;
+    std::string text;
+    uint8_t section = 0;
+    if (edit_.pending(kind, text, section)) {
+      const Todo::TodoJob::Kind jobKind =
+          kind == Todo::EditAction::Kind::Done ? Todo::TodoJob::Kind::Done : Todo::TodoJob::Kind::Move;
+      // O texto completo do snapshot, nunca o rotulo truncado da tela.
+      if (launchTodoJob(jobKind, text, Todo::sectionName(section))) editJobPending_ = true;
+      else edit_.finish(Todo::EditOutcome::Failed, millis());
+    }
+  }
+  drawEdit();
+}
+
+void App::onButtonEdit(BtnId id, BtnAction action) {
+  if (edit_.screen() == Todo::EditScreen::Saving) return; // o job decide o proximo passo
+  if (id == BtnId::Pwr && action == BtnAction::ShortClick) edit_.next();
+  else if (id == BtnId::Boot && action == BtnAction::ShortClick) edit_.choose();
+  else if (id == BtnId::Pwr && action == BtnAction::LongPress) edit_.back();
+  else return;
+  afterEditStep();
 }
 
 void App::drawRootMenu() {
@@ -491,6 +583,7 @@ void App::onButton(BtnId id, BtnAction action) {
     case Screen::Settings: onButtonSettings(id, action); break;
     case Screen::About: onButtonAbout(id, action); break;
     case Screen::Notice: onButtonNotice(id, action); break;
+    case Screen::Edit: onButtonEdit(id, action); break;
     case Screen::WifiMenu: onButtonWifiMenu(id, action); break;
     case Screen::WifiNetworkDetail: onButtonWifiNetworkDetail(id, action); break;
     case Screen::WifiScanList: onButtonWifiScanList(id, action); break;
@@ -508,10 +601,10 @@ void App::onButtonHome(BtnId id, BtnAction action) {
       cancelPendingCapture();
       startTodoJob(Todo::TodoJob::Kind::Refresh);
     }
-  } else if (id == BtnId::Pwr && action == BtnAction::LongPress) {
-    goRootMenu();
+  } else if (id == BtnId::Pwr) {
+    if (action == BtnAction::LongPress) goRootMenu();
+    else if (action == BtnAction::ShortClick && !todoJobRunning_) goEdit(); // com job ativo, ignora
   }
-  // PWR curto: modo de edicao (Task 10).
 }
 
 void App::onButtonRootMenu(BtnId id, BtnAction action) {
@@ -754,6 +847,10 @@ void App::loop() {
   if (assistantJob_.active() || screen_ == Screen::AssistantBusy) { serviceAssistant(); return; }
   if (feedbackRestorePending_) { goHome(); return; }
   ensureUi();
+  if (screen_ == Screen::Edit && edit_.screen() == Todo::EditScreen::Message) {
+    edit_.tick(millis());
+    if (edit_.screen() != Todo::EditScreen::Message) drawEdit(); // mensagem expirou: volta a lista
+  }
 
   // Qualquer tela (inicial ou menus) dorme sozinha depois do tempo
   // configurado sem apertar botao - o objetivo e nao gastar bateria com a

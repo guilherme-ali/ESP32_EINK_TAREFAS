@@ -15,6 +15,7 @@
 #include "../assistant/assistant_job.h"
 #include "../todo/todo_store.h"
 #include "../todo/todo_job.h"
+#include "../todo/edit_controller.h"
 #include <string>
 
 // Maquina de estados de toda a UI interativa: tela de tarefas (Home), menus,
@@ -102,6 +103,7 @@ private:
     AssistantBusy,
     AssistantResult,
     Notice, // aviso simples; qualquer botao volta ao menu raiz
+    Edit,   // modo de edicao das tarefas pelos botoes (Todo::EditController)
   };
 
   EPaperDisplay &epd_;
@@ -139,6 +141,8 @@ private:
   uint32_t todoJobStartedMs_ = 0;
   bool todoJobAbandoned_ = false;
   bool refreshOnBegin_ = false;
+  Todo::EditController edit_;
+  bool editJobPending_ = false; // o TodoJob em andamento veio do modo de edicao
   uint32_t assistantLastDrawMs_ = 0;
   AssistantJob::State assistantLastState_ = AssistantJob::State::Idle;
 
@@ -175,6 +179,9 @@ private:
   void serviceTodoJob();
   bool todoJobBlocksSleep() const { return todoJobRunning_ && !todoJobAbandoned_; }
   void drawRootMenu();
+  void drawEdit();
+  void goEdit();
+  void afterEditStep();
   void drawSettings();
   void drawWifiMenu();
   void drawWifiNetworkDetail();
@@ -193,6 +200,7 @@ private:
   void onButtonSettings(BtnId id, BtnAction action);
   void onButtonAbout(BtnId id, BtnAction action);
   void onButtonNotice(BtnId id, BtnAction action);
+  void onButtonEdit(BtnId id, BtnAction action);
   void onButtonWifiMenu(BtnId id, BtnAction action);
   void onButtonWifiNetworkDetail(BtnId id, BtnAction action);
   void onButtonWifiScanList(BtnId id, BtnAction action);

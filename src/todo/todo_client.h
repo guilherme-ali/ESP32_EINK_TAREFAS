@@ -1,12 +1,11 @@
 #pragma once
+#include "edit_outcome.h"
 #include "todo_store.h"
 #include "../assistant/platform.h"
 #include <stdint.h>
 #include <string>
 
 namespace Todo {
-
-enum class EditOutcome : uint8_t { Saved, NotFound, Conflict, Failed };
 
 // URL do gateway com origem valida e token de pelo menos 32 caracteres: o mesmo criterio de
 // call() e de TodoJob::start.
