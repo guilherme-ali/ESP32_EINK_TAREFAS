@@ -28,12 +28,15 @@ public:
   // Texto completo (nunca truncado); vazio sem selecao valida.
   const std::string &selectedText() const;
   uint8_t selectedSection() const;
+  // Texto completo da i-esima tarefa aberta (fonte unica dos rotulos da lista).
+  const std::string &openText(int i) const;
   const std::vector<EditAction> &actions() const { return actions_; }
   int actionSelected() const { return actionSelected_; }
 
   void next();   // PWR curto, circular
   void choose(); // BOOT curto
   void back();   // PWR longo: Actions -> List, List -> Exit
+  void exit() { if (screen_ != EditScreen::Saving) screen_ = EditScreen::Exit; } // inatividade
 
   // Verdadeiro em Saving.
   bool pending(EditAction::Kind &kind, std::string &text, uint8_t &section) const;

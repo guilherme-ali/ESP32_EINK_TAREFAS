@@ -22,6 +22,11 @@ const std::string &EditController::selectedText() const {
   return open_[selected_].text;
 }
 
+const std::string &EditController::openText(int i) const {
+  if (i < 0 || i >= count()) return kEmpty;
+  return open_[i].text;
+}
+
 uint8_t EditController::selectedSection() const {
   if (selected_ < 0 || selected_ >= count()) return 0;
   return open_[selected_].section;
@@ -29,7 +34,7 @@ uint8_t EditController::selectedSection() const {
 
 void EditController::next() {
   if (screen_ == EditScreen::List) {
-    selected_ = (selected_ + 1) % count();
+    if (count() > 0) selected_ = (selected_ + 1) % count();
   } else if (screen_ == EditScreen::Actions) {
     actionSelected_ = (actionSelected_ + 1) % static_cast<int>(actions_.size());
   } else if (screen_ == EditScreen::Message) {

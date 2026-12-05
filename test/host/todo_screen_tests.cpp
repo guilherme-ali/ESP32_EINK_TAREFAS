@@ -237,7 +237,32 @@ void pixels() {
 }
 } // namespace
 
+// Larguras de texto do modo de edicao contra o limite de desenho (largura util 180 px).
+void editStrings() {
+  const char *hints[] = {"PWR próxima · BOOT escolher", "em Casa", "em Trabalho", "em Mestrado"};
+  for (const char *h : hints) {
+    int w = Canvas::textWidth(h, FONT_BODY);
+    std::printf("edicao dica '%s' = %d px (limite 180)\n", h, w);
+    CHECK(w <= 180);
+  }
+  // Mensagens e "Salvando..." quebram em linhas de 180 px (drawWrappedText); a palavra mais longa cabe.
+  const char *msgs[] = {"Salvando...", "Tarefa não encontrada", "Conflito no vault: resolva no PC",
+                        "Sem conexão. Tente de novo."};
+  for (const char *m : msgs) std::printf("edicao mensagem '%s' = %d px\n", m, Canvas::textWidth(m, FONT_BODY));
+  const char *words[] = {"Salvando...", "encontrada", "Conflito", "resolva", "conexão."};
+  for (const char *w : words) CHECK(Canvas::textWidth(w, FONT_BODY) <= 180);
+  // Rotulos de acao na pilula (150 px).
+  const char *labels[] = {"Concluir", "Mover para Casa", "Mover para Trabalho", "Mover para Mestrado", "Voltar"};
+  for (const char *l : labels) {
+    int w = Canvas::textWidth(l, FONT_BODY);
+    std::printf("edicao acao '%s' = %d px (limite 150)\n", l, w);
+    CHECK(w <= 150);
+  }
+  CHECK(Canvas::textWidth("Editar tarefas", FONT_EMPHASIS) <= 180);
+}
+
 int main() {
+  editStrings();
   rows();
   fit();
   status();

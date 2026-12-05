@@ -267,6 +267,8 @@ void App::goEdit() {
   ensureUi();
   edit_.begin(todo_.list);
   if (edit_.screen() == Todo::EditScreen::Exit) return; // sem tarefas abertas
+  // BOOT segurado + PWR curto cancela a captura e marca a restauracao da Home: a edicao a substitui.
+  feedbackRestorePending_ = false;
   screen_ = Screen::Edit;
   drawEdit();
 }
@@ -281,8 +283,8 @@ void App::drawEdit() {
       std::vector<std::string> labels;
       labels.reserve(edit_.count());
       // O texto completo fica no controlador; so o desenho e ajustado a largura.
-      for (size_t i = 0; i < todo_.list.entries.size(); i++)
-        if (!todo_.list.entries[i].done) labels.push_back(fitText(todo_.list.entries[i].text.c_str(), FONT_BODY, kLabelW));
+      for (int i = 0; i < edit_.count(); i++)
+        labels.push_back(fitText(edit_.openText(i).c_str(), FONT_BODY, kLabelW));
       std::vector<MenuItem> items(labels.size());
       for (size_t i = 0; i < labels.size(); i++) setItem(items[i], labels[i].c_str());
       menu_.draw(kTitle, items.data(), static_cast<int>(items.size()), edit_.selected(),
@@ -860,6 +862,10 @@ void App::loop() {
   // (rede travada, ver serviceTodoJob) nao segura mais o sono.
   uint32_t timeoutMs = settingsStore_.get().screensaverTimeoutSec * 1000UL;
   if (!diagnosticAwake_ && !todoJobBlocksSleep() && millis() - lastActivityMs_ >= timeoutMs) {
+    if (screen_ == Screen::Edit && edit_.screen() != Todo::EditScreen::Saving) {
+      edit_.exit();
+      goHome(); // a Home fica no painel (lastScreenWasHome) antes do sono
+    }
     if (onSleepRequested_) onSleepRequested_(); // prepara o sono; dorme no loop de main.cpp
   }
 }

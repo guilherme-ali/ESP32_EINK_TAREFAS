@@ -37,9 +37,13 @@ static void testNavigation() {
   c.begin(sample());
   CHECK(c.screen() == EditScreen::List);
   CHECK(c.count() == 3);
-  CHECK(c.selected() == 0 && c.selectedText() == "A");
+  CHECK(c.selected() == 0 && c.selectedText() == "A" && c.selectedSection() == 0);
+  CHECK(c.openText(0) == "A" && c.openText(1) == "B" && c.openText(2) == "C" && c.openText(3).empty());
   c.next(); c.next();
-  CHECK(c.selected() == 2 && c.selectedText() == "C");
+  CHECK(c.selected() == 2 && c.selectedText() == "C" && c.selectedSection() == 2);
+  c.back(); // List -> Exit: next() fora da lista nao faz nada
+  c.begin(sample());
+  c.next(); c.next();
   c.next();
   CHECK(c.selected() == 0);
 }
@@ -48,6 +52,7 @@ static void testActionsAndSaving() {
   EditController c;
   c.begin(sample());
   c.next(); // B
+  CHECK(c.selectedSection() == 1);
   c.choose();
   CHECK(c.screen() == EditScreen::Actions);
   CHECK(c.actions().size() == 4 && c.actionSelected() == 0);
@@ -64,6 +69,19 @@ static void testActionsAndSaving() {
   c.choose();
   CHECK(c.screen() == EditScreen::Saving);
   CHECK(c.pending(kind, text, section) && kind == Kind::Done && text == "B" && section == 1);
+}
+
+static void testActionOrderSectionZero() {
+  EditController c;
+  c.begin(sample()); // A, em Casa
+  c.choose();
+  CHECK(c.actions().size() == 4);
+  if (c.actions().size() == 4) {
+    CHECK(c.actions()[0].kind == Kind::Done);
+    CHECK(c.actions()[1].kind == Kind::Move && c.actions()[1].section == 1);
+    CHECK(c.actions()[2].kind == Kind::Move && c.actions()[2].section == 2);
+    CHECK(c.actions()[3].kind == Kind::Back);
+  }
 }
 
 static void testMoveAndBack() {
@@ -102,11 +120,22 @@ static void testOutcomes() {
   CHECK(c.screen() == EditScreen::Message);
   c.tick(4000);
   CHECK(c.screen() == EditScreen::List);
+  CHECK(c.selected() == 0);
+
+  // A selecao sobrevive a Message.
+  EditController k;
+  k.begin(sample());
+  k.next();
+  k.choose(); k.choose();
+  k.finish(EditOutcome::NotFound, 0);
+  k.tick(3000);
+  CHECK(k.screen() == EditScreen::List && k.selected() == 1 && k.selectedText() == "B");
 
   c.choose(); c.choose();
   c.finish(EditOutcome::Conflict, 10);
   CHECK(std::string(c.message()) == "Conflito no vault: resolva no PC");
   c.tick(10 + 3000);
+  CHECK(c.screen() == EditScreen::List);
   c.choose(); c.choose();
   c.finish(EditOutcome::Failed, 20);
   CHECK(std::string(c.message()) == "Sem conex\xC3\xA3o. Tente de novo.");
@@ -146,6 +175,7 @@ static void testBackAndEmpty() {
 int main() {
   testNavigation();
   testActionsAndSaving();
+  testActionOrderSectionZero();
   testMoveAndBack();
   testOutcomes();
   testBackAndEmpty();
