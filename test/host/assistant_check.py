@@ -62,6 +62,15 @@ def main():
              HOST / "assistant_host_platform.cpp", HOST / "assistant_runtime_tests.cpp", obj,
              "-lbcrypt", "-o", runtime])
         run([runtime])
+        todo_client = BUILD / "todo_client_tests.exe"
+        # todo_store.cpp usa os stubs de FS/Arduino, que colidem com o adapter do assistant: objeto separado.
+        store_obj = BUILD / "todo_client_store.o"
+        run([cxx, *(["-std=c++17"] + flags[1:]), "-Itest/host/stubs", "-Isrc", "-c", ROOT / "src/todo/todo_store.cpp", "-o", store_obj])
+        run([cxx, *flags, "-pthread", "-DASSISTANT_HOST_TEST", "-I" + str(rel(HOST)), "-I" + str(rel(HOST / "todo_client_stubs")),
+             *common, ROOT / "src/assistant/transport.cpp", ROOT / "src/todo/todo_client.cpp", store_obj,
+             HOST / "assistant_host_platform.cpp", HOST / "todo_client_tests.cpp", obj,
+             "-lbcrypt", "-o", todo_client])
+        run([todo_client])
     else:
         print("Runtime: adapter Windows/CNG; protocolo e schema são portáteis.")
     lint = shutil.which("cppcheck")

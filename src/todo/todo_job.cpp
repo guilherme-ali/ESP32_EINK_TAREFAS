@@ -1,0 +1,89 @@
+#include "todo_job.h"
+#include <cstring>
+#include <new>
+
+struct TodoJob::Context {
+  Kind kind = Kind::Refresh;
+  Settings settings;
+  Todo::Cache cache;
+  std::string text, section;
+  ConnectFn connect = nullptr;
+  int64_t now = 0;
+  std::atomic<bool> launched{false};
+  TaskHandle_t handle = nullptr;
+  Todo::EditOutcome outcome = Todo::EditOutcome::Failed;
+  Todo::Cache updated;
+  ~Context() { std::memset(settings.assistantGatewayToken, 0, sizeof(settings.assistantGatewayToken)); }
+
+  void execute() {
+    updated = cache;
+    if (!connect || !connect()) {
+      updated.status = Todo::FetchStatus::Offline;
+      updated.attemptAt = now;
+      outcome = Todo::EditOutcome::Failed;
+      return;
+    }
+    if (kind == Kind::Refresh) {
+      outcome = Todo::refreshTodo(settings, updated, now) == Todo::FetchStatus::Ok ? Todo::EditOutcome::Saved
+                                                                                    : Todo::EditOutcome::Failed;
+      return;
+    }
+    outcome = kind == Kind::Done ? Todo::doneTask(settings, text) : Todo::moveTask(settings, text, section.c_str());
+    if (outcome == Todo::EditOutcome::Saved) Todo::refreshTodo(settings, updated, now);
+  }
+};
+
+bool TodoJob::start(Kind kind, const Settings &settings, const Todo::Cache &current, const std::string &text,
+                    const char *section, ConnectFn connect, int64_t nowEpoch) {
+  if (context_) {
+    if (!reap()) return false; // em andamento
+    delete context_;           // resultado anterior nunca retirado: descartado
+    context_ = nullptr;
+  }
+  if (!connect || (kind == Kind::Move && Todo::sectionIndex(section) < 0)) return false;
+  Context *context = new (std::nothrow) Context;
+  if (!context) return false;
+  context->kind = kind;
+  context->settings = settings;
+  context->cache = current;
+  context->text = text;
+  context->section = section ? section : "";
+  context->connect = connect;
+  context->now = nowEpoch;
+  if (xTaskCreatePinnedToCore(worker, "todo_job", 16384, context, 2, &context->handle, 0) != pdPASS) {
+    delete context;
+    return false;
+  }
+  context_ = context;
+  context->launched.store(true, std::memory_order_release);
+  return true;
+}
+
+void TodoJob::worker(void *arg) {
+  auto *context = static_cast<Context *>(arg);
+  while (!context->launched.load(std::memory_order_acquire)) vTaskDelay(1);
+  context->execute();
+  vTaskSuspend(nullptr);
+}
+
+// Remove a tarefa ja suspensa (fim do trabalho). Devolve true se o resultado esta pronto.
+bool TodoJob::reap() const {
+  if (!context_) return false;
+  if (context_->handle) {
+    if (eTaskGetState(context_->handle) != eSuspended) return false;
+    vTaskDelete(context_->handle);
+    context_->handle = nullptr;
+  }
+  return true;
+}
+
+bool TodoJob::active() const { return context_ && !reap(); }
+
+bool TodoJob::take(Todo::EditOutcome &outcome, Todo::Cache &updated) {
+  if (!context_ || !reap()) return false;
+  outcome = context_->outcome;
+  updated = context_->updated;
+  delete context_;
+  context_ = nullptr;
+  return true;
+}

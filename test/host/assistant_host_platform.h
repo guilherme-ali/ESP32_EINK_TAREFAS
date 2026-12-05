@@ -126,6 +126,8 @@ extern std::atomic<bool> gatewayBadJson;
 extern std::atomic<bool> redirectForever;
 extern std::atomic<bool> gatewayLoseFirst;
 extern std::string gatewayBody;
+extern std::deque<std::string> gatewayBodies; // consumidos um por resposta, antes de gatewayBody
+extern std::atomic<bool> gatewayFailAll;      // toda resposta falha no transporte
 extern std::atomic<bool> releaseResponseTail, responseHeadRead, fastTaskYield;
 extern std::string delayedAfterEnd;
 extern std::atomic<size_t> playbackWriteLimit;

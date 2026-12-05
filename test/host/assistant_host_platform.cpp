@@ -37,6 +37,8 @@ std::atomic<bool> gatewayBadJson{false};
 std::atomic<bool> redirectForever{false};
 std::atomic<bool> gatewayLoseFirst{false};
 std::string gatewayBody;
+std::deque<std::string> gatewayBodies;
+std::atomic<bool> gatewayFailAll{false};
 std::atomic<bool> releaseResponseTail{false}, responseHeadRead{false}, fastTaskYield{false};
 std::string delayedAfterEnd;
 std::atomic<size_t> playbackWriteLimit{3};
@@ -64,7 +66,7 @@ void reset() {
   failTaskAt = connectDelay = allocFailAt = 0;
   codecOn = captureInRead = clockRace = callbackEntered = callbackExit = false;
   failRead = failWrite = wrongAccept = networkUnavailable = gatewayBadJson = redirectForever = gatewayLoseFirst = false;
-  gatewayBody.clear();
+  gatewayBody.clear(); gatewayBodies.clear(); gatewayFailAll = false;
   timeOffset = 0; gatewayDelay = 0; redirectUrl.clear(); afterSetup.clear(); afterToolResponse.clear();
   releaseResponseTail = responseHeadRead = fastTaskYield = false;
   delayedAfterEnd.clear(); playbackWriteLimit = 3; closeDelayMs = 0;
@@ -364,13 +366,28 @@ bool HttpClient::readResponse(NetworkClient &client, HttpResponse &out, size_t l
   AssistantHost::sleep(AssistantHost::gatewayDelay);
   const std::string request = client.wire->outgoing;
   { std::lock_guard<std::mutex> lock(AssistantHost::mutex); AssistantHost::requests.push_back(request); }
-  if (AssistantHost::gatewayLoseFirst.exchange(false)) return false;
+  if (AssistantHost::gatewayLoseFirst.exchange(false) || AssistantHost::gatewayFailAll) return false;
   out.headersComplete = out.bodyComplete = true;
   if ((request.compare(0, 5, "POST ") == 0 || AssistantHost::redirectForever) && !AssistantHost::redirectUrl.empty()) {
     out.statusCode = 302; out.location = AssistantHost::redirectUrl; return true;
   }
   out.statusCode = 200;
-  if (!AssistantHost::gatewayBody.empty()) { out.body = AssistantHost::gatewayBody; return true; }
+  // "@ID@" nos corpos prontos vira o id do pedido (o transporte exige id igual).
+  auto withId = [&request](std::string body) {
+    const size_t at = body.find("@ID@");
+    const size_t begin = request.find("\r\n\r\n");
+    if (at == std::string::npos || begin == std::string::npos || request.compare(0, 5, "POST ") != 0) return body;
+    auto json = Assistant::parseJson(request.data() + begin + 4, request.size() - begin - 4);
+    if (json) body.replace(at, 4, Assistant::stringField(json.get(), "id"));
+    return body;
+  };
+  {
+    std::lock_guard<std::mutex> lock(AssistantHost::mutex);
+    if (!AssistantHost::gatewayBodies.empty()) {
+      out.body = withId(AssistantHost::gatewayBodies.front()); AssistantHost::gatewayBodies.pop_front(); return true;
+    }
+  }
+  if (!AssistantHost::gatewayBody.empty()) { out.body = withId(AssistantHost::gatewayBody); return true; }
   if (AssistantHost::gatewayBadJson) { out.body = "<html>bad</html>"; return true; }
   size_t begin = request.find("\r\n\r\n"); assert(begin != std::string::npos);
   std::string id;
