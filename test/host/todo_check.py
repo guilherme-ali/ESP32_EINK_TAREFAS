@@ -47,7 +47,10 @@ def main():
          ROOT / "src/display/epaper.cpp", ROOT / "src/ui/canvas.cpp", ROOT / "src/ui/todo_screen.cpp",
          HOST / "todo_screen_tests.cpp", "-o", screen_exe])
     run([screen_exe])
-    run(["git", "-c", "core.safecrlf=false", "diff", "--check", "--", "src/todo", "test/host/todo_*"])
+    run(["git", "-c", "core.safecrlf=false", "diff", "--check", "--", "src/todo", "src/ui/todo_screen.*",
+         "test/host/todo_store_tests.cpp", "test/host/refresh_policy_tests.cpp",
+         "test/host/todo_screen_tests.cpp", "test/host/todo_client_tests.cpp",
+         "test/host/edit_controller_tests.cpp", "test/host/assistant_context_tests.cpp"])
     print("Todo: testes e verificações concluídos.")
 
 

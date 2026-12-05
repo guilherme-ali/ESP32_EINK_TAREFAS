@@ -92,7 +92,9 @@ A pinagem está em `src/config/pins.h`.
   abertas, na ordem do arquivo, e depois as feitas hoje, riscadas. Com mais de 7
   itens, mostra 6 e uma linha `+N tarefas`.
 - Topo, à direita: `atualiz. HH:MM` (hora do redesenho, pelo RTC), `offline`
-  (a última busca falhou, a lista mostrada é a do cache), `conflito` (o gateway
+  (a última busca falhou, a lista mostrada é a do cache), `bat. baixa` (a busca
+  está vencida, mas a bateria está abaixo de 10% e a rede não é usada; a lista é
+  velha e o aviso só existe na tela, não no cache), `conflito` (o gateway
   recusou por marcadores de conflito do Git no arquivo; resolva no PC), `--:--`
   (RTC sem hora válida) ou `atualizando...` durante uma busca.
 - Rodapé: temperatura e umidade à esquerda; à direita, feitas hoje/total do dia
@@ -210,11 +212,13 @@ pio device monitor -e esp32-s3-devkitc-1   # serial; só no perfil de depuraçã
 - O diretório de build é `C:/pio-builds/ESP32_EINK` (`build_dir`), fora do projeto,
   para evitar falhas do linker MinGW com caminhos acentuados no Windows. A
   ferramenta `tools/power_test.ps1` exige esse caminho.
-
 - Um `pio run -e battery -t upload` comum grava só o bootloader, a tabela de
   partições, o `boot_app0` e a aplicação: a configuração salva em NVS (Wi-Fi,
   gateway, chave) e o LittleFS (cache) são preservados. Mudar o `partitions.csv` ou
   apagar a flash (erase) os apaga.
+- O primeiro boot (ou o primeiro depois de apagar a flash) formata a partição do
+  LittleFS, que guarda só o cache da lista, descartável: ele é refeito na próxima
+  busca.
 
 ### Atualizar só a aplicação
 
