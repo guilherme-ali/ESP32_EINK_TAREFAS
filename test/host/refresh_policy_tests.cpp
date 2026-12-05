@@ -63,27 +63,94 @@ static void testTimerFetch() {
   Cache fresh;
   fresh.status = FetchStatus::Ok;
   fresh.fetchedAt = 1000000;
-  CHECK(!timerWakeShouldFetch(cfg, 1000000 + 60, fresh, true, true));        // busca recente
-  CHECK(timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, true));   // fetchMinutes vencido
-  CHECK(timerWakeShouldFetch(cfg, 1000000 + 60, fresh, false, true));        // relogio invalido: NTP
-  CHECK(timerWakeShouldFetch(cfg, 1000000, Cache(), true, true));            // nunca buscou
-  CHECK(!timerWakeShouldFetch(cfg, 1000000, Cache(), false, false));         // sem Wi-Fi/gateway
-  CHECK(!timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, false));
+  CHECK(!timerWakeShouldFetch(cfg, 1000000 + 60, fresh, true, true, 80));        // busca recente
+  CHECK(timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, true, 80));   // fetchMinutes vencido
+  CHECK(timerWakeShouldFetch(cfg, 1000000 + 60, fresh, false, true, 80));        // relogio invalido: NTP
+  CHECK(timerWakeShouldFetch(cfg, 1000000, Cache(), true, true, 80));            // nunca buscou
+  CHECK(!timerWakeShouldFetch(cfg, 1000000, Cache(), false, false, 80));         // sem Wi-Fi/gateway
+  CHECK(!timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, false, 80));
+  // Bateria baixa: sem Wi-Fi no wake por timer, nem vencida, nem com relogio invalido.
+  CHECK(kMinFetchBatteryPercent == 10);
+  CHECK(!timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, true, 9));
+  CHECK(!timerWakeShouldFetch(cfg, 1000000, Cache(), false, true, 0));
+  CHECK(timerWakeShouldFetch(cfg, 1000000 + 120 * 60, fresh, true, true, 10));
+}
+
+static void testPartialsSinceFull() {
+  CHECK(partialsSinceFull(3, 0, false) == 3);
+  CHECK(partialsSinceFull(3, 4, false) == 7);     // moldura + sessao acordada
+  CHECK(partialsSinceFull(3, 4, true) == 4);      // a sessao ja fez um completo
+  CHECK(partialsSinceFull(250, 10, false) == 255); // satura
+  CHECK(partialsSinceFull(0, 100000, true) == 255);
+}
+
+// Home na tela, painel acordado, moldura valida de hoje, sem parciais.
+static RestInputs restBase() {
+  RestInputs in = {};
+  in.now = at(14, 0);
+  in.timeValid = true;
+  in.frameValid = true;
+  in.lastFullDay = 20261204;
+  in.storedPartials = 0;
+  in.awakePartials = 0;
+  in.awakeFull = false;
+  in.lastScreenWasHome = true;
+  in.panelAwake = true;
+  in.panelShowsFrame = false;
+  return in;
 }
 
 static void testRest() {
   // Mesmo dia, Home na tela, 7 parciais: parcial com a chave do dia.
-  RestRefresh r = restRefresh(at(14, 0), true, true, 20261204, 7, true);
-  CHECK(!r.full && r.dayKey == 20261204u);
-  CHECK(restRefresh(at(14, 0), true, true, 20261204, 8, true).full);   // 9a atualizacao
-  CHECK(restRefresh(at(14, 0), true, true, 20261203, 0, true).full);   // primeira do dia
-  CHECK(restRefresh(at(14, 0), true, false, 20261204, 0, true).full);  // moldura invalida
-  CHECK(restRefresh(at(14, 0), true, true, 20261204, 0, false).full);  // vinha de outra tela
+  RestInputs in = restBase();
+  in.storedPartials = 7;
+  RestRefresh r = restRefresh(in);
+  CHECK(!r.full && r.dayKey == 20261204u && r.partials == 7);
+  in.storedPartials = 8;
+  CHECK(restRefresh(in).full);                                   // 9a atualizacao
+  in = restBase();
+  in.lastFullDay = 20261203;
+  CHECK(restRefresh(in).full);                                   // primeira do dia
+  in = restBase();
+  in.frameValid = false;
+  CHECK(restRefresh(in).full);                                   // moldura invalida
+  in = restBase();
+  in.lastScreenWasHome = false;
+  CHECK(restRefresh(in).full);                                   // vinha de outra tela
   // RTC invalido: dayKey 0; completo ate a moldura guardar fullDay 0, depois parcial.
-  r = restRefresh(at(14, 0), false, true, 20261204, 0, true);
+  in = restBase();
+  in.timeValid = false;
+  r = restRefresh(in);
   CHECK(r.full && r.dayKey == 0u);
-  r = restRefresh(at(14, 0), false, true, 0, 3, true);
+  in.lastFullDay = 0;
+  in.storedPartials = 3;
+  r = restRefresh(in);
   CHECK(!r.full && r.dayKey == 0u);
+
+  // Parciais da sessao acordada (BOOT na Home, menus) entram na conta.
+  in = restBase();
+  in.storedPartials = 5;
+  in.awakePartials = 2;
+  r = restRefresh(in);
+  CHECK(!r.full && r.partials == 7);
+  in.awakePartials = 3;
+  r = restRefresh(in);
+  CHECK(r.full && r.partials == 8);                              // 5 + 3: completo
+  // A sessao fez um completo (ex.: tela "Ouvindo"): os parciais antigos nao contam mais.
+  in.awakeFull = true;
+  r = restRefresh(in);
+  CHECK(!r.full && r.partials == 3);
+
+  // Painel: acordado -> parcial; desligado mostrando a moldura (timer) -> parcial;
+  // desligado sem a moldura na tela -> completo, mesmo com tudo o mais permitindo parcial.
+  in = restBase();
+  in.panelAwake = false;
+  in.panelShowsFrame = true;
+  CHECK(!restRefresh(in).full);
+  in.panelShowsFrame = false;
+  CHECK(restRefresh(in).full);
+  in.panelAwake = true;
+  CHECK(!restRefresh(in).full);
 }
 
 int main() {
@@ -92,6 +159,7 @@ int main() {
   testFetch();
   testFull();
   testTimerFetch();
+  testPartialsSinceFull();
   testRest();
   if (failures) { std::printf("%d falha(s)\n", failures); return 1; }
   std::printf("refresh_policy_tests: OK\n");

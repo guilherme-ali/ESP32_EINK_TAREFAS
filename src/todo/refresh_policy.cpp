@@ -41,15 +41,23 @@ bool needFullRefresh(bool frameValid, uint32_t today, uint32_t lastFullDay, uint
 }
 
 bool timerWakeShouldFetch(const RefreshConfig &cfg, int64_t nowEpoch, const Cache &cache, bool timeValid,
-                          bool configured) {
-  return configured && (!timeValid || shouldFetch(cfg, nowEpoch, cache));
+                          bool configured, int batteryPercent) {
+  if (!configured || batteryPercent < kMinFetchBatteryPercent) return false;
+  return !timeValid || shouldFetch(cfg, nowEpoch, cache);
 }
 
-RestRefresh restRefresh(const RtcDateTime &now, bool timeValid, bool frameValid, uint32_t lastFullDay,
-                        uint8_t partials, bool lastScreenWasHome) {
+uint8_t partialsSinceFull(uint8_t storedPartials, uint32_t awakePartials, bool awakeFull) {
+  const uint32_t total = (awakeFull ? 0u : storedPartials) + (awakePartials > 255u ? 255u : awakePartials);
+  return static_cast<uint8_t>(total > 255u ? 255u : total);
+}
+
+RestRefresh restRefresh(const RestInputs &in) {
   RestRefresh plan;
-  plan.dayKey = timeValid ? dayKey(now) : 0;
-  plan.full = !lastScreenWasHome || needFullRefresh(frameValid, plan.dayKey, lastFullDay, partials);
+  plan.dayKey = in.timeValid ? dayKey(in.now) : 0;
+  plan.partials = partialsSinceFull(in.storedPartials, in.awakePartials, in.awakeFull);
+  const bool noPartialBase = !in.panelAwake && !in.panelShowsFrame;
+  plan.full = noPartialBase || !in.lastScreenWasHome ||
+              needFullRefresh(in.frameValid, plan.dayKey, in.lastFullDay, plan.partials);
   return plan;
 }
 

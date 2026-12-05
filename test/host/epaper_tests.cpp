@@ -246,6 +246,31 @@ void restoreBase() {
   canaries();
 }
 
+// Contagem de parciais para o limite da moldura: so refresh de fato enviado conta.
+void refreshCounters() {
+  resetFake();
+  EPaperDisplay epd(200, 200, pins);
+  assert(epd.partialsSinceMark() == 0 && !epd.fullSinceMark());
+  assert(epd.init());
+  epd.clear();
+  assert(epd.displayPartBaseImage() && epd.fullSinceMark() && epd.partialsSinceMark() == 0);
+  assert(epd.initPartial());
+  assert(epd.displayPart() && epd.partialsSinceMark() == 0); // Identical frame: skipped, not counted.
+  epd.drawPixel(1, 1, EPD_BLACK);
+  assert(epd.displayPart() && epd.partialsSinceMark() == 1);
+  epd.drawPixel(2, 2, EPD_BLACK);
+  assert(epd.displayPart() && epd.partialsSinceMark() == 2 && epd.fullSinceMark());
+  epd.markRetained();
+  assert(epd.partialsSinceMark() == 0 && !epd.fullSinceMark());
+  epd.drawPixel(3, 3, EPD_BLACK);
+  assert(epd.displayPart() && epd.partialsSinceMark() == 1 && !epd.fullSinceMark());
+  // restorePartialBase is not a refresh.
+  std::vector<uint8_t> previous(5000, 0xFF);
+  assert(epd.init() && epd.restorePartialBase(previous.data()) && epd.partialsSinceMark() == 1);
+  assert(epd.display() && epd.fullSinceMark() && epd.partialsSinceMark() == 0);
+  canaries();
+}
+
 void retainedFrame() {
   assert(crc32(reinterpret_cast<const uint8_t *>("123456789"), 9) == 0xCBF43926u);
   static RetainedFrame f;
@@ -345,6 +370,7 @@ int main() {
   allocationAndSetupFailures();
   runtimeFailures();
   restoreBase();
+  refreshCounters();
   retainedFrame();
   resetFake();
   std::puts("EPaper real driver + Canvas: constructor, clipping, allocation/GPIO/SPI failures, BUSY timeout/wrap, sticky failure and shadow OK");

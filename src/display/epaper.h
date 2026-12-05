@@ -51,6 +51,14 @@ public:
   // Call with no display transaction active after removing panel power.
   void invalidatePower() { ready_ = false; shadowValid_ = false; }
 
+  // Contagem para o limite de parciais da moldura guardada (ghosting): refreshes
+  // parciais de fato enviados desde o ultimo completo ou desde markRetained(), o
+  // que for mais recente. fullSinceMark(): houve completo desde o boot ou desde
+  // markRetained(). A memoria RTC guarda o resto da conta entre sonos.
+  uint32_t partialsSinceMark() const { return partialsSinceMark_; }
+  bool fullSinceMark() const { return fullSinceMark_; }
+  void markRetained() { partialsSinceMark_ = 0; fullSinceMark_ = false; }
+
   // Canvas usa acesso direto: sem init valido, area vazia e ponteiro nao nulo
   // tornam clear/memcpy de tamanho zero e clipping seguros, sem inicializar HW.
   int width() const { return ready() ? width_ : 0; }
@@ -69,6 +77,8 @@ private:
   bool ready_ = false;
   bool shadowValid_ = false;
   Error error_ = Error::None;
+  uint32_t partialsSinceMark_ = 0;
+  bool fullSinceMark_ = false;
 
   // Ultimo frame de fato enviado ao painel - displayPart() compara
   // buffer_ contra isto e pula o refresh inteiro quando nada mudou.

@@ -5,6 +5,7 @@
 #include <esp_sntp.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <driver/rtc_io.h>
 #include <freertos/semphr.h>
 #include <sys/time.h>
@@ -65,6 +66,15 @@ RTC_DATA_ATTR static RetainedFrame rtcFrame;
 
 // 2024-01-01 00:00 UTC: abaixo disso o relogio de sistema nunca foi acertado.
 static constexpr time_t kValidEpoch = 1704067200;
+
+// Rede travada no wake por timer (lwIP/driver sem retorno) prenderia a tarefa
+// principal com o radio ligado: um esp_timer reinicia o aparelho. A marca fica em
+// RTC_NOINIT (sobrevive ao esp_restart, ao contrario de RTC_DATA_ATTR) e vira um
+// log no boot seguinte.
+static constexpr uint64_t kNetWatchdogUs = 120ULL * 1000000ULL;
+static constexpr uint32_t kNetWatchdogMagic = 0x4E455457; // "NETW"
+RTC_NOINIT_ATTR static uint32_t rtcNetWatchdogFired;
+static esp_timer_handle_t g_netWatchdog = nullptr;
 
 static void printBootMetrics() {
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -137,19 +147,26 @@ static RtcDateTime rtcFromLocal(const struct tm &timeinfo) {
 }
 
 // Desenha a tela de tarefas do repouso e guarda a moldura na memoria RTC.
-// Completo (init + base, pisca) quando a politica pede ou a ultima tela nao
-// era a Home; parcial nos demais. panelShowsFrame: wake por timer, com o
-// controlador desligado e o painel ainda mostrando rtcFrame (a base parcial
-// e restaurada dela, sem flash). Sem painel, a moldura e invalidada para o
-// proximo refresh ser completo.
+// Completo (init + base, pisca) ou parcial conforme Todo::restRefresh, que soma
+// aos parciais da moldura os da sessao acordada (contados pelo driver).
+// panelShowsFrame: wake por timer, com o controlador desligado e o painel ainda
+// mostrando rtcFrame (a base parcial e restaurada dela, sem flash). Sem painel,
+// a moldura e invalidada para o proximo refresh ser completo.
 static bool showRestScreen(const Todo::Cache &cache, bool lastScreenWasHome, bool panelShowsFrame,
                            bool &full) {
-  RtcDateTime now;
-  const bool timeValid = readRtc(now);
-  const Todo::RestRefresh plan = Todo::restRefresh(now, timeValid, retainedValid(rtcFrame), rtcFrame.fullDay,
-                                                   rtcFrame.partials, lastScreenWasHome);
-  const bool awake = epd.ready();
-  full = plan.full || (!awake && !panelShowsFrame);
+  Todo::RestInputs in = {};
+  in.timeValid = readRtc(in.now);
+  in.frameValid = retainedValid(rtcFrame);
+  in.lastFullDay = rtcFrame.fullDay;
+  in.storedPartials = rtcFrame.partials;
+  in.awakePartials = epd.partialsSinceMark();
+  in.awakeFull = epd.fullSinceMark();
+  in.lastScreenWasHome = lastScreenWasHome;
+  in.panelAwake = epd.ready();
+  in.panelShowsFrame = panelShowsFrame;
+  const Todo::RestRefresh plan = Todo::restRefresh(in);
+  const bool awake = in.panelAwake;
+  full = plan.full;
   bool shown = false;
   if (awake && !full) {
     App::paintTodo(canvas, cache, settingsStore.get(), rtc, shtc3, false);
@@ -165,10 +182,15 @@ static bool showRestScreen(const Todo::Cache &cache, bool lastScreenWasHome, boo
                    : epd.restorePartialBase(rtcFrame.data) && epd.initPartial() && epd.displayPart();
     }
   }
-  if (shown) retainedStore(rtcFrame, epd.buffer(), full, plan.dayKey);
-  else rtcFrame.magic = 0;
-  Serial.printf("[Rest] completo=%d mostrado=%d parciais=%u dia=%lu\n", full, shown,
-                (unsigned)rtcFrame.partials, (unsigned long)plan.dayKey);
+  if (shown) {
+    rtcFrame.partials = plan.partials; // inclui os parciais da sessao acordada
+    retainedStore(rtcFrame, epd.buffer(), full, plan.dayKey);
+    epd.markRetained();
+  } else {
+    rtcFrame.magic = 0;
+  }
+  Serial.printf("[Rest] completo=%d mostrado=%d parciais=%u acordado=%lu dia=%lu\n", full, shown,
+                (unsigned)rtcFrame.partials, (unsigned long)in.awakePartials, (unsigned long)plan.dayKey);
   return shown;
 }
 
@@ -432,7 +454,11 @@ static void enterScreensaver() {
   sleepGate.reset();
   buttons.suppressUntilRelease(BtnId::Boot);
   buttons.suppressUntilRelease(BtnId::Pwr);
-  wifiMgr.disconnect();
+  // canSleep() com job ativo so passa com ele abandonado (rede travada): derrubar o
+  // Wi-Fi por baixo da tarefa presa pode travar este loop tambem. O deep sleep desliga
+  // o radio de qualquer forma e descarta a tarefa.
+  if (!app.todoBusy()) wifiMgr.disconnect();
+  else Serial.println("[Sleep] TodoJob abandonado; Wi-Fi fica para o deep sleep desligar.");
   codec.end();
   Serial.println("[Sleep] Preparando repouso; aguardando soltura dos botoes.");
 
@@ -444,21 +470,123 @@ static void enterScreensaver() {
   power.audioOff();
 }
 
-static volatile bool g_timerWakePress = false;
-static void IRAM_ATTR onTimerWakePress() { g_timerWakePress = true; }
+// Toques durante o wake por timer. Uma ISR por pino (CHANGE): so conta um nivel
+// baixo lido na propria ISR (gpio_get_level) e mantido por kPressMinUs, entao
+// ruido de TX do Wi-Fi, o trilho do EPD ligando e repique nao viram toque. Um
+// toque curto ja solto continua valendo (latched).
+struct WakeButton {
+  int pin;
+  volatile bool low;
+  volatile uint32_t lowSinceUs;
+  volatile bool latched;
+};
+static constexpr uint32_t kPressMinUs = 20000;
+static WakeButton g_wakeButtons[2] = {{PIN_BTN_BOOT, false, 0, false}, {PIN_BTN_PWR, false, 0, false}};
+
+static void IRAM_ATTR onWakeButtonEdge(void *arg) {
+  WakeButton *b = static_cast<WakeButton *>(arg);
+  const uint32_t now = static_cast<uint32_t>(esp_timer_get_time());
+  if (gpio_get_level(static_cast<gpio_num_t>(b->pin)) == 0) {
+    if (!b->low) {
+      b->lowSinceUs = now;
+      b->low = true;
+    }
+  } else {
+    if (b->low && now - b->lowSinceUs >= kPressMinUs) b->latched = true;
+    b->low = false;
+  }
+}
+
+static void beginWakeButtons() {
+  for (WakeButton &b : g_wakeButtons) {
+    rtc_gpio_deinit((gpio_num_t)b.pin);
+    pinMode(b.pin, INPUT_PULLUP);
+    b.low = b.latched = false;
+    attachInterruptArg(digitalPinToInterrupt(b.pin), onWakeButtonEdge, &b, CHANGE);
+    // Ja apertado no wake: nao ha borda de descida, comeca a contar agora.
+    if (gpio_get_level((gpio_num_t)b.pin) == 0 && !b.low) {
+      b.lowSinceUs = static_cast<uint32_t>(esp_timer_get_time());
+      b.low = true;
+    }
+  }
+}
+
+static void endWakeButtons() {
+  for (const WakeButton &b : g_wakeButtons) detachInterrupt(digitalPinToInterrupt(b.pin));
+}
+
+// Toque valido ate agora: solto depois de >= kPressMinUs, ou ainda baixo ha tanto.
+// Um nivel baixo mais novo que isso espera o restante (<= 21 ms) e decide.
+static bool timerWakePressed() {
+  for (int round = 0; round < 2; ++round) {
+    const uint32_t now = static_cast<uint32_t>(esp_timer_get_time());
+    bool young = false;
+    for (const WakeButton &b : g_wakeButtons) {
+      if (b.latched) return true;
+      if (b.low && gpio_get_level((gpio_num_t)b.pin) == 0) {
+        if (now - b.lowSinceUs >= kPressMinUs) return true;
+        young = true;
+      }
+    }
+    if (!young) return false;
+    delay(kPressMinUs / 1000 + 1);
+  }
+  return false;
+}
+
+static void onNetWatchdog(void *) {
+  rtcNetWatchdogFired = kNetWatchdogMagic;
+  // O hold dos pads RTC sobrevive ao reset por software: o latch da bateria
+  // (GPIO17) segue em HIGH e o setup() solta os holds depois de power.begin(),
+  // como no wake do deep sleep.
+  gpio_hold_en((gpio_num_t)PIN_EPD_PWR);
+  gpio_hold_en((gpio_num_t)PIN_AUDIO_PWR);
+  gpio_hold_en((gpio_num_t)PIN_VBAT_PWR);
+  esp_restart();
+}
+
+static void armNetWatchdog() {
+  if (g_netWatchdog) return;
+  esp_timer_create_args_t args = {};
+  args.callback = onNetWatchdog;
+  args.name = "timer_wake_net";
+  if (esp_timer_create(&args, &g_netWatchdog) != ESP_OK) {
+    g_netWatchdog = nullptr;
+    return;
+  }
+  if (esp_timer_start_once(g_netWatchdog, kNetWatchdogUs) != ESP_OK) {
+    esp_timer_delete(g_netWatchdog);
+    g_netWatchdog = nullptr;
+  }
+}
+
+static void disarmNetWatchdog() {
+  if (!g_netWatchdog) return;
+  esp_timer_stop(g_netWatchdog); // ESP_ERR_INVALID_STATE se ja parou: ignorado
+  esp_timer_delete(g_netWatchdog);
+  g_netWatchdog = nullptr;
+}
+
+// Toque no meio do wake por timer: para ja, sem redesenhar. O setup() segue ate a Home.
+static bool leaveTimerWakeEarly(const char *stage, bool fetch, bool radioOn, bool pending, bool &fetchPending) {
+  if (radioOn) wifiMgr.disconnect();
+  disarmNetWatchdog();
+  endWakeButtons();
+  fetchPending = pending;
+  Serial.printf("[TimerWake] busca=%d botao=1 etapa=%s pendente=%d\n", fetch, stage, pending);
+  return false;
+}
 
 // Wake por timer: caminho curto, sem audio, App, portal nem TodoJob. Busca a
 // lista quando vencida (ou com o relogio invalido, para o NTP acerta-lo),
 // redesenha a tela de tarefas e volta a dormir com ext1 e timer armados.
-// Devolve false, sem dormir, se BOOT ou PWR foi apertado durante o caminho
-// (ou a configuracao do sono falhou): o setup() segue o boot normal ate a Home.
-static bool runTimerWake() {
-  // Um toque curto durante a busca ou o refresh tambem conta (ISR de borda).
-  for (int pin : {PIN_BTN_BOOT, PIN_BTN_PWR}) {
-    rtc_gpio_deinit((gpio_num_t)pin);
-    pinMode(pin, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(pin), onTimerWakePress, FALLING);
-  }
+// Devolve false, sem dormir, se BOOT ou PWR foi apertado (ou a configuracao do
+// sono falhou): o setup() segue o boot normal ate a Home. O toque e conferido
+// antes do connect, depois dele e depois do refreshTodo, para a Home nao esperar
+// a busca inteira; fetchPending diz se a busca ficou por fazer (o App a inicia).
+static bool runTimerWake(bool &fetchPending) {
+  fetchPending = false;
+  beginWakeButtons();
 #if ARDUINO_USB_CDC_ON_BOOT
   Serial.begin(115200);
 #endif
@@ -475,12 +603,22 @@ static bool runTimerWake() {
 
   const Settings &cfg = settingsStore.get();
   const int64_t nowEpoch = static_cast<int64_t>(time(nullptr));
+  const int battery = Battery::readPercent(); // antes do Wi-Fi: sem a queda do TX
   const bool fetch = Todo::timerWakeShouldFetch(refreshConfig(), nowEpoch, cache, clockValid,
-                                                App::todoConfigured(cfg));
+                                                App::todoConfigured(cfg), battery);
+  if (timerWakePressed()) return leaveTimerWakeEarly("inicio", fetch, false, fetch, fetchPending);
   if (fetch) {
-    if (wifiMgr.connect(settingsStore, 12000)) {
+    armNetWatchdog();
+    const bool connected = wifiMgr.connect(settingsStore, 12000);
+    if (timerWakePressed()) return leaveTimerWakeEarly("conexao", fetch, true, true, fetchPending);
+    if (connected) {
       configTime(-3 * 3600, 0, "pool.ntp.org", "time.google.com"); // SNTP corre junto do todo_list
       Todo::refreshTodo(cfg, cache, nowEpoch);
+      if (timerWakePressed()) {
+        // A lista chegou: guarda para o App carregar; sem esperar o NTP nem redesenhar.
+        if (mounted) Todo::saveCache(LittleFS, cache);
+        return leaveTimerWakeEarly("busca", fetch, true, false, fetchPending);
+      }
       if (syncRtcFromNtpBlocking(clockValid, 5000) && !clockValid) {
         // A busca foi carimbada com o relogio invalido; usa a hora acertada.
         cache.attemptAt = static_cast<int64_t>(time(nullptr));
@@ -497,10 +635,11 @@ static bool runTimerWake() {
 
   bool full = false;
   const bool shown = showRestScreen(cache, true, true, full);
-  for (int pin : {PIN_BTN_BOOT, PIN_BTN_PWR}) detachInterrupt(digitalPinToInterrupt(pin));
-  const bool pressed = g_timerWakePress || digitalRead(PIN_BTN_BOOT) == LOW || digitalRead(PIN_BTN_PWR) == LOW;
-  Serial.printf("[TimerWake] busca=%d status=%d completo=%d mostrado=%d botao=%d\n", fetch,
-                static_cast<int>(cache.status), full, shown, pressed);
+  const bool pressed = timerWakePressed();
+  endWakeButtons();
+  disarmNetWatchdog();
+  Serial.printf("[TimerWake] busca=%d bateria=%d status=%d completo=%d mostrado=%d botao=%d\n", fetch,
+                battery, static_cast<int>(cache.status), full, shown, pressed);
   if (pressed) {
     if (shown && full) epd.initPartial(); // a UI acordada usa refresh parcial
     return false;
@@ -524,7 +663,8 @@ void setup() {
   gpio_deep_sleep_hold_dis();
   const auto wake = esp_sleep_get_wakeup_cause();
   // Wake por timer redesenha e dorme de novo; so volta aqui se um botao pediu a Home.
-  const bool timerWakeInterrupted = wake == ESP_SLEEP_WAKEUP_TIMER && !runTimerWake();
+  bool timerFetchPending = false;
+  const bool timerWakeInterrupted = wake == ESP_SLEEP_WAKEUP_TIMER && !runTimerWake(timerFetchPending);
   const uint64_t wakePins = wake == ESP_SLEEP_WAKEUP_EXT1 ? esp_sleep_get_ext1_wakeup_status() : 0;
   rtc_gpio_deinit((gpio_num_t)PIN_BTN_BOOT);
   rtc_gpio_deinit((gpio_num_t)PIN_BTN_PWR);
@@ -555,6 +695,9 @@ void setup() {
   Serial.printf("[Boot] reset_reason=%d wakeup=%d\n", (int)esp_reset_reason(), (int)esp_sleep_get_wakeup_cause());
   Serial.println("Painel de Tarefas");
   Serial.println("=================================");
+  if (rtcNetWatchdogFired == kNetWatchdogMagic)
+    Serial.println("[TimerWake] Rede travada por 120 s no wake por timer; o watchdog reiniciou o aparelho.");
+  rtcNetWatchdogFired = 0;
 
   settingsStore.begin();
   BootTrace::mark(BootTrace::SettingsReady);
@@ -570,6 +713,7 @@ void setup() {
   if (!LittleFS.begin(false)) Serial.println("[Storage] LittleFS indisponivel; lista so em memoria.");
   g_connectLock = xSemaphoreCreateMutex();
   app.setTodoConnect(onTodoConnectRequested);
+  if (timerFetchPending) app.refreshTodoOnBegin(); // busca vencida que o toque interrompeu
   app.begin(enterScreensaver, onConnectRequested, onPortalRequested, onAssistantConnectRequested,
             prepareUi, captureWake);
   // Waking must never divert PWR->Home into onboarding. The first-use

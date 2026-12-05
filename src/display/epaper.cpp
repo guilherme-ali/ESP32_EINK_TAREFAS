@@ -286,6 +286,8 @@ bool EPaperDisplay::display() {
   if (!turnOnDisplay()) return false;
   memcpy(shadow_, buffer_, bufferLen_);
   shadowValid_ = true;
+  partialsSinceMark_ = 0;
+  fullSinceMark_ = true;
   return true;
 }
 
@@ -298,6 +300,8 @@ bool EPaperDisplay::displayPartBaseImage() {
   if (!turnOnDisplay()) return false;
   memcpy(shadow_, buffer_, bufferLen_);
   shadowValid_ = true;
+  partialsSinceMark_ = 0;
+  fullSinceMark_ = true;
   return true;
 }
 
@@ -376,6 +380,7 @@ bool EPaperDisplay::displayPart() {
   if (!turnOnDisplayPart()) return false;
   memcpy(shadow_, buffer_, bufferLen_);
   shadowValid_ = true;
+  ++partialsSinceMark_;
   return true;
 }
 

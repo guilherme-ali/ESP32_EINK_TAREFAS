@@ -55,6 +55,7 @@ public:
   void handleButtonOverflow();
   void redrawHome() { goHome(); markActivity(); }
   // Falso com audio, feedback ou TodoJob em andamento (inclui resultado ainda nao retirado).
+  // Um TodoJob ativo ha mais de kTodoJobLimitMs (rede travada) deixa de impedir o sono.
   bool canSleep() const;
   bool feedbackBusy() const { return feedback_.busy(); }
   void finishFeedback() { feedback_.finish(); }
@@ -67,6 +68,10 @@ public:
   bool startTodoJob(Todo::TodoJob::Kind kind, const std::string &text = std::string(),
                     const char *section = nullptr);
   bool todoBusy() const { return todoJobRunning_; }
+  // Wake por timer interrompido por um botao com a busca ainda por fazer: begin() inicia
+  // o TodoJob de atualizacao antes de desenhar, e a primeira Home ja mostra "atualizando...".
+  // Chamar antes de begin().
+  void refreshTodoOnBegin() { refreshOnBegin_ = true; }
   const Todo::Cache &todoCache() const { return todo_; }
   // A tela de tarefas e a ultima coisa desenhada no painel (nao um menu, aviso ou voz).
   bool lastScreenWasHome() const;
@@ -128,6 +133,12 @@ private:
   Todo::Cache todo_;
   Todo::TodoJob todoJob_;
   bool todoJobRunning_ = false; // de start ate take: cobre o resultado ainda nao retirado
+  // Rede travada (lwIP/driver) nunca termina o job: passado o limite, o sono volta a ser
+  // permitido e o deep sleep descarta a tarefa, sem take() (nada mais retira o job).
+  static constexpr uint32_t kTodoJobLimitMs = 240000;
+  uint32_t todoJobStartedMs_ = 0;
+  bool todoJobAbandoned_ = false;
+  bool refreshOnBegin_ = false;
   uint32_t assistantLastDrawMs_ = 0;
   AssistantJob::State assistantLastState_ = AssistantJob::State::Idle;
 
@@ -160,7 +171,9 @@ private:
   void goWifiMenu();
 
   void drawHome();
+  bool launchTodoJob(Todo::TodoJob::Kind kind, const std::string &text, const char *section);
   void serviceTodoJob();
+  bool todoJobBlocksSleep() const { return todoJobRunning_ && !todoJobAbandoned_; }
   void drawRootMenu();
   void drawSettings();
   void drawWifiMenu();
